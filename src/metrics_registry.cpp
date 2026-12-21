@@ -83,6 +83,9 @@ void MetricsRegistry::Reset() {
 
 vector<MetricSample> MetricsRegistry::Collect() const {
 	vector<MetricSample> samples;
+	// per role: per stmt_class one counter per status plus the histogram's buckets, _sum and _count; then the gauge
+	samples.reserve(METRICS_ROLE_COUNT *
+	                (STATEMENT_CLASS_COUNT * (QUERY_STATUS_COUNT + LatencyHistogram::BUCKET_COUNT + 2) + 1));
 	for (idx_t r = 0; r < METRICS_ROLE_COUNT; r++) {
 		auto role = static_cast<MetricsRole>(r);
 		string role_label = MetricsRoleToString(role);

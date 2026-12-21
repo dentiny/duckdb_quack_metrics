@@ -112,6 +112,8 @@ void StatsFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk
 		auto &sample = data.samples[data.offset];
 		vector<Value> label_names;
 		vector<Value> label_values;
+		label_names.reserve(sample.labels.size());
+		label_values.reserve(sample.labels.size());
 		for (auto &label : sample.labels) {
 			label_names.emplace_back(label.first);
 			label_values.emplace_back(label.second);
