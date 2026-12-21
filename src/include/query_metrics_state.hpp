@@ -9,7 +9,7 @@
 
 namespace duckdb {
 
-//! Records every statement of one tracked connection into the registry of its database
+//! Records every statement and transaction of one tracked connection into the registry of its database
 class QueryMetricsState : public ClientContextState {
 public:
 	//! Key of this state in ClientContext::registered_state
@@ -23,7 +23,15 @@ public:
 	void QueryBegin(ClientContext &context) override;
 	void QueryEnd(ClientContext &context, optional_ptr<ErrorData> error) override;
 
+	using ClientContextState::TransactionRollback;
+	void TransactionBegin(MetaTransaction &transaction, ClientContext &context) override;
+	void TransactionCommit(MetaTransaction &transaction, ClientContext &context) override;
+	void TransactionRollback(MetaTransaction &transaction, ClientContext &context,
+	                         optional_ptr<ErrorData> error) override;
+
 private:
+	void TransactionFinished(MetaTransaction &transaction, TransactionResult result);
+
 	shared_ptr<MetricsRegistry> registry;
 	MetricsRole role;
 
@@ -33,6 +41,12 @@ private:
 	MetricsRole query_role = MetricsRole::CLIENT;
 	StatementClass query_class = StatementClass::OTHER;
 	std::chrono::steady_clock::time_point query_start;
+
+	//! Whether TransactionBegin ran for the current transaction. In autocommit mode the transaction of the call that
+	//! registers this state began before it.
+	bool in_transaction = false;
+	//! Taken at TransactionBegin, like query_role
+	MetricsRole transaction_role = MetricsRole::CLIENT;
 };
 
 } // namespace duckdb

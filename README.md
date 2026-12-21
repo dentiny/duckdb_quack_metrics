@@ -7,14 +7,14 @@ Design: `ml-infra/docs/quack_metrics_design.md`. Targets DuckDB v2.0.1 and the q
 
 ## Status
 
-`LOAD quack_metrics` loads quack. Query metrics are recorded for connections that opt in; server sessions are not
-tracked automatically yet, and there is no Prometheus output yet.
+`LOAD quack_metrics` loads quack. Query and transaction metrics are recorded for connections that opt in; server
+sessions are not tracked automatically yet, and there is no Prometheus output yet.
 
 ```sql
 -- replaces LOAD quack; must run before quack_serve
 LOAD quack_metrics;
 
--- record the queries of this connection under role=client (or 'server')
+-- record the queries and transactions of this connection under role=client (or 'server')
 CALL quack_metrics_track_current_connection(role := 'client');
 
 -- one row per series: name, type, labels MAP(VARCHAR, VARCHAR), value
@@ -26,10 +26,16 @@ SELECT * FROM quack_metrics_stats();
 | `quack_queries_total` | counter | `role`, `stmt_class`, `status` (`ok` / `error`) |
 | `quack_query_duration_seconds` | histogram (`_bucket`, `_sum`, `_count`) | `role`, `stmt_class`, `le` |
 | `quack_active_queries` | gauge | `role` |
+| `quack_transactions_total` | counter | `role`, `result` (`commit` / `rollback`), `kind` (`read` / `write`) |
 
 Every statement counts once, including each statement of a multi-statement query. Parser errors are raised before
 any hook runs and are not counted; binder and execution errors are counted with `status=error`. The duration runs
 until the result is fully consumed and, in autocommit mode, includes the commit.
+
+In autocommit mode every statement is its own transaction, so read-only transactions commit too: use `kind=write`
+for write TPS. A transaction is a write once a statement that modifies an attached database starts executing,
+whether or not it then succeeds; writes to temporary objects only count as read. A failed commit counts as a
+rollback.
 
 `CALL quack_metrics_reset()` zeroes the counters and histograms, for tests.
 
