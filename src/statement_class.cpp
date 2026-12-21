@@ -1,7 +1,8 @@
 #include "statement_class.hpp"
 
+#include "sql_util.hpp"
+
 #include "duckdb/common/exception.hpp"
-#include "duckdb/common/string_util.hpp"
 
 namespace duckdb {
 
@@ -45,68 +46,16 @@ constexpr KeywordClass KEYWORD_CLASSES[] = {
     {"IMPORT", StatementClass::COPY},
 };
 
-bool HasPrefixAt(const char *sql, idx_t size, idx_t pos, char first, char second) {
-	return pos + 1 < size && sql[pos] == first && sql[pos + 1] == second;
-}
-
-//! Position of the first character that is not whitespace, part of a comment or an opening parenthesis
-idx_t SkipToFirstKeyword(const char *sql, idx_t size) {
-	idx_t pos = 0;
-	while (pos < size) {
-		if (StringUtil::CharacterIsSpace(sql[pos]) || sql[pos] == '(') {
-			pos++;
-		} else if (HasPrefixAt(sql, size, pos, '-', '-')) {
-			while (pos < size && sql[pos] != '\n') {
-				pos++;
-			}
-		} else if (HasPrefixAt(sql, size, pos, '/', '*')) {
-			// block comments nest, as in DuckDB's tokenizer; an unterminated one runs to the end
-			idx_t depth = 0;
-			do {
-				if (HasPrefixAt(sql, size, pos, '/', '*')) {
-					depth++;
-					pos += 2;
-				} else if (HasPrefixAt(sql, size, pos, '*', '/')) {
-					depth--;
-					pos += 2;
-				} else {
-					pos++;
-				}
-			} while (pos < size && depth > 0);
-		} else {
-			break;
-		}
-	}
-	return pos;
-}
-
-bool IsWordCharacter(char c) {
-	return StringUtil::CharacterIsAlphaNumeric(c) || c == '_';
-}
-
-//! Whether `word` (of `length` characters, any case) is `keyword`
-bool MatchesKeyword(const char *keyword, const char *word, idx_t length) {
-	for (idx_t i = 0; i < length; i++) {
-		if (keyword[i] == '\0' || keyword[i] != StringUtil::CharacterToUpper(word[i])) {
-			return false;
-		}
-	}
-	return keyword[length] == '\0';
-}
-
 } // namespace
 
 StatementClass ClassifyStatement(const char *sql, idx_t size) {
-	auto start = SkipToFirstKeyword(sql, size);
-	auto end = start;
-	while (end < size && IsWordCharacter(sql[end])) {
-		end++;
-	}
+	auto start = SqlUtil::SkipToFirstKeyword(sql, size);
+	auto end = SqlUtil::WordEnd(sql, size, start);
 	if (end == start) {
 		return StatementClass::OTHER;
 	}
 	for (auto &entry : KEYWORD_CLASSES) {
-		if (MatchesKeyword(entry.keyword, sql + start, end - start)) {
+		if (SqlUtil::IsKeyword(sql + start, end - start, entry.keyword)) {
 			return entry.statement_class;
 		}
 	}
