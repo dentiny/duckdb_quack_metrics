@@ -1,5 +1,6 @@
 #pragma once
 
+#include "latency_histogram.hpp"
 #include "statement_class.hpp"
 
 #include "duckdb/common/array.hpp"
@@ -50,26 +51,6 @@ struct MetricSample {
 	string type;
 	vector<pair<string, string>> labels;
 	double value;
-};
-
-//! Latency histogram with fixed buckets, from 0.5ms to 60s
-class LatencyHistogram {
-public:
-	//! Including the +Inf bucket
-	static constexpr idx_t BUCKET_COUNT = 17;
-
-	void Record(uint64_t duration_ns);
-	void Reset();
-
-	//! Number of durations that fell into each bucket, not cumulative
-	array<uint64_t, BUCKET_COUNT> BucketCounts() const;
-	uint64_t SumNanos() const;
-	//! The `le` label of a bucket, e.g. "0.0005" or "+Inf"
-	static const char *BucketLabel(idx_t bucket);
-
-private:
-	array<atomic<uint64_t>, BUCKET_COUNT> buckets {};
-	atomic<uint64_t> sum_ns {0};
 };
 
 //! The metrics of one database. Every label is bounded, so each series is a slot in a fixed array, updated with
