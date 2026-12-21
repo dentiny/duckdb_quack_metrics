@@ -1,10 +1,13 @@
 #define DUCKDB_EXTENSION_MAIN
 
 #include "quack_metrics_extension.hpp"
+#include "statement_class.hpp"
 
 #include "duckdb/common/error_data.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/file_system.hpp"
+#include "duckdb/common/vector_operations/unary_executor.hpp"
+#include "duckdb/function/scalar_function.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/client_context_state.hpp"
@@ -86,11 +89,23 @@ void DebugConnectionsFunction(ClientContext &context, TableFunctionInput &data_p
 	}
 }
 
+//===--------------------------------------------------------------------===//
+// quack_metrics_classify(sql)
+//===--------------------------------------------------------------------===//
+void ClassifyFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	UnaryExecutor::Execute<string_t, string_t>(args.data[0], result, args.size(), [&](string_t sql) {
+		auto statement_class = ClassifyStatement(sql.GetData(), sql.GetSize());
+		return StringVector::AddString(result, StatementClassToString(statement_class));
+	});
+}
+
 void LoadInternal(ExtensionLoader &loader) {
 	LoadQuack(loader.GetDatabaseInstance());
 
 	loader.RegisterFunction(TableFunction("quack_metrics_debug_connections", {}, DebugConnectionsFunction,
 	                                      DebugConnectionsBind, DebugConnectionsInit));
+	loader.RegisterFunction(
+	    ScalarFunction("quack_metrics_classify", {LogicalType::VARCHAR}, LogicalType::VARCHAR, ClassifyFunction));
 }
 
 } // namespace

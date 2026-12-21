@@ -7,15 +7,21 @@ Design: `ml-infra/docs/quack_metrics_design.md`. Targets DuckDB v2.0.1 and the q
 
 ## Status
 
-Scaffold only (PR 1 in the design doc): `LOAD quack_metrics` loads quack, and nothing is measured yet.
+Nothing is measured yet: `LOAD quack_metrics` loads quack, and the statement classifier behind the `stmt_class`
+label is in place.
 
 ```sql
 -- replaces LOAD quack; must run before quack_serve
 LOAD quack_metrics;
 ```
 
-`quack_metrics_debug_connections()` lists the connections of the database and whether each one is a session opened
-by `quack_serve`. It exists to test how quack_metrics recognizes server sessions and is not a stable interface.
+Two functions exist for tests and are not a stable interface:
+
+- `quack_metrics_debug_connections()` lists the connections of the database and whether each one is a session opened
+  by `quack_serve`.
+- `quack_metrics_classify(sql)` returns the `stmt_class` of a statement (`select`, `insert`, `update`, `delete`,
+  `ddl`, `transaction`, `prepare`, `execute`, `deallocate`, `copy` or `other`), decided by its first keyword after
+  leading whitespace, comments and opening parentheses.
 
 ## Building
 
