@@ -1,0 +1,35 @@
+# name: test/sql/quack_metrics.test
+# description: loading quack_metrics loads quack
+# group: [sql]
+
+statement error
+FROM quack_metrics_debug_connections();
+----
+quack_metrics_debug_connections
+
+query I
+SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'quack';
+----
+false
+
+require quack_metrics
+
+query I
+SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'quack';
+----
+true
+
+query I
+SELECT count(*) > 0 FROM duckdb_functions() WHERE function_name = 'quack_serve';
+----
+true
+
+# loading it again is a no-op
+statement ok
+LOAD quack_metrics;
+
+# a connection that is not opened by quack_serve is not a quack session
+query I
+SELECT count(*) FROM quack_metrics_debug_connections() WHERE is_quack_session;
+----
+0

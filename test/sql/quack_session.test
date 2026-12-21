@@ -1,0 +1,61 @@
+# name: test/sql/quack_session.test
+# description: the connection quack_serve opens for a client carries the quack_session state quack_metrics keys on
+# group: [sql]
+
+require quack_metrics
+
+require httpfs
+
+statement ok
+SET quack_default_client_id='';
+
+test-env QUACK_SERVER quack:localhost
+
+# server
+statement ok quack_db:quack_server_con
+LOAD quack_metrics;
+
+statement ok quack_db:quack_server_con
+set variable actual_listen_uri = (select listen_uri from quack_serve('{QUACK_SERVER}:0', token='asdf'));
+
+query I quack_db:quack_server_con
+set variable listen_uri = concat('''', getvariable('actual_listen_uri'), '''');
+
+set variable server <variable:quack_server_con:listen_uri>
+
+# before any client connects, the server has no quack session
+query I quack_db:quack_server_con
+SELECT count(*) FROM quack_metrics_debug_connections() WHERE is_quack_session;
+----
+0
+
+# client
+statement ok
+CREATE SECRET (TYPE quack, TOKEN 'asdf');
+
+statement ok
+ATTACH {server} AS remote;
+
+query I
+FROM remote.query('SELECT 42');
+----
+42
+
+# the client's session on the server is a quack session; the connection that called quack_serve is not
+query II quack_db:quack_server_con
+SELECT count(*) FILTER (WHERE is_quack_session) > 0, count(*) FILTER (WHERE NOT is_quack_session) > 0
+FROM quack_metrics_debug_connections();
+----
+true	true
+
+# on the client, the attaching connection is not a quack session
+query I
+SELECT count(*) FROM quack_metrics_debug_connections() WHERE is_quack_session;
+----
+0
+
+statement ok
+DETACH remote;
+
+statement ok quack_db:quack_server_con
+call quack_stop({server});
