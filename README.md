@@ -5,7 +5,7 @@ A DuckDB extension that adds query-level metrics (query counts, latency histogra
 
 Design: `ml-infra/docs/quack_metrics_design.md`. Targets DuckDB v2.0.1 and the quack build that ships with it.
 
-## Status
+## Usage
 
 `LOAD quack_metrics` loads quack and records query and transaction metrics for:
 
@@ -29,36 +29,109 @@ SELECT * FROM quack_metrics_stats();
 SELECT quack_metrics_prometheus();
 ```
 
-| Metric | Type | Labels |
-| --- | --- | --- |
-| `quack_queries_total` | counter | `role`, `stmt_class`, `status` (`ok` / `error`) |
-| `quack_query_duration_seconds` | histogram (`_bucket`, `_sum`, `_count`) | `role`, `stmt_class`, `le` |
-| `quack_active_queries` | gauge | `role` |
-| `quack_open_connections` | gauge | `role` |
-| `quack_transactions_total` | counter | `role`, `result` (`commit` / `rollback`), `kind` (`read` / `write`) |
+## Metrics
 
-On a server, `quack_open_connections{role="server"}` matches the rows of `quack_active_connections()`, except for a
-session that has not run anything yet: quack registers a session only after its connection opens, so a session is
-recognized at its first transaction.
+All metrics are kept per database and cover the tracked connections only. Every series is present from the start,
+with a value of 0 until something is recorded.
 
-Every statement counts once, including each statement of a multi-statement query. Parser errors are raised before
-any hook runs and are not counted; binder and execution errors are counted with `status=error`. The duration runs
-until the result is fully consumed and, in autocommit mode, includes the commit.
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `quack_queries_total` | counter | `role`, `stmt_class`, `status` | Statements that finished |
+| `quack_query_duration_seconds` | histogram | `role`, `stmt_class` | Statement duration, in seconds |
+| `quack_active_queries` | gauge | `role` | Statements running now |
+| `quack_open_connections` | gauge | `role` | Tracked connections open now |
+| `quack_transactions_total` | counter | `role`, `result`, `kind` | Transactions that finished |
 
-In autocommit mode every statement is its own transaction, so read-only transactions commit too: use `kind=write`
-for write TPS. A transaction is a write once a statement that modifies an attached database starts executing,
-whether or not it then succeeds; writes to temporary objects only count as read. A failed commit counts as a
-rollback.
+The histogram is exposed as `_bucket` (cumulative, with an `le` label), `_sum` and `_count` series. Its bucket upper
+bounds are 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30 and 60 seconds, plus
+`+Inf`.
 
-`CALL quack_metrics_reset()` zeroes the counters and histograms, for tests. Gauges are kept.
+### Labels
+
+| Label | Values |
+| --- | --- |
+| `role` | `server` (sessions opened by `quack_serve`), `client` (connections that opted in with that role) |
+| `status` | `ok`, `error` |
+| `result` | `commit`, `rollback` |
+| `kind` | `read`, `write` |
+| `stmt_class` | see below |
+
+`stmt_class` is decided by the first keyword of the statement, after leading whitespace, comments and opening
+parentheses:
+
+| `stmt_class` | First keyword |
+| --- | --- |
+| `select` | `SELECT`, `WITH`, `FROM`, `VALUES`, `TABLE`, `SUMMARIZE`, `DESCRIBE`, `SHOW`, `PIVOT`, `UNPIVOT` |
+| `insert` | `INSERT` |
+| `update` | `UPDATE` |
+| `delete` | `DELETE`, `TRUNCATE` |
+| `ddl` | `CREATE`, `DROP`, `ALTER` |
+| `transaction` | `BEGIN`, `START`, `COMMIT`, `END`, `ROLLBACK`, `ABORT` |
+| `prepare` | `PREPARE` |
+| `execute` | `EXECUTE` |
+| `deallocate` | `DEALLOCATE` |
+| `copy` | `COPY`, `EXPORT`, `IMPORT` |
+| `other` | anything else, e.g. `SET`, `PRAGMA`, `CALL`, `ATTACH`, `LOAD` |
+
+### What is counted
+
+- Every statement counts once, including each statement of a multi-statement query.
+- Parser errors are raised before any hook runs and are not counted; binder and execution errors are counted with
+  `status=error`.
+- The duration runs until the result is fully consumed and, in autocommit mode, includes the commit. On a server,
+  quack buffers results for the client with a size limit, so a client that fetches slowly makes server durations
+  longer.
+- In autocommit mode every statement is its own transaction, so read-only transactions commit too: use `kind=write`
+  for write TPS. A transaction is a write once a statement that modifies an attached database starts executing,
+  whether or not it then succeeds; writes to temporary objects only count as read. A failed commit counts as a
+  rollback.
+- On a server, `quack_open_connections{role="server"}` matches the rows of `quack_active_connections()`, except for a
+  session that has not run anything yet: quack registers a session only after its connection opens, so a session is
+  recognized at its first transaction.
+
+The two sides see different statements for the same work, so their counts do not match one to one:
+
+- A quack client sends `BEGIN TRANSACTION` and `COMMIT` around remote work, which the server counts as
+  `stmt_class=transaction`. After `ATTACH` and DDL, the client also loads the remote catalog, which the server counts
+  as `select`.
+- Parameterized queries from `duckdb-objclient` run as `PREPARE`, `EXECUTE` and `DEALLOCATE` on the client; the server
+  only sees the SQL quack pushes down.
+
+### Common queries
+
+```promql
+# server QPS, without transaction control statements
+sum(rate(quack_queries_total{role="server", stmt_class!="transaction"}[1m]))
+
+# client QPS, counting each parameterized query once
+sum(rate(quack_queries_total{role="client", stmt_class!~"prepare|deallocate"}[1m]))
+
+# write TPS
+sum(rate(quack_transactions_total{role="server", result="commit", kind="write"}[1m]))
+
+# p99 latency
+histogram_quantile(0.99,
+  sum by (le) (rate(quack_query_duration_seconds_bucket{role="server", stmt_class!="transaction"}[5m])))
+
+# error rate
+sum(rate(quack_queries_total{role="server", status="error"}[5m]))
+  / sum(rate(quack_queries_total{role="server"}[5m]))
+```
+
+## Functions
+
+| Function | Returns |
+| --- | --- |
+| `quack_metrics_stats()` | Table, one row per series: `name VARCHAR, type VARCHAR, labels MAP(VARCHAR, VARCHAR), value DOUBLE` |
+| `quack_metrics_prometheus()` | `VARCHAR`: every series in the Prometheus text exposition format 0.0.4 |
+| `quack_metrics_track_current_connection(role := 'client')` | Tracks the current connection under `role` (`client` or `server`) from its next statement on |
+| `quack_metrics_reset()` | Zeroes the counters and histograms, for tests. Gauges are kept. |
 
 Two more functions exist for tests and are not a stable interface:
 
 - `quack_metrics_debug_connections()` lists the connections of the database and whether each one is a session opened
   by `quack_serve`.
-- `quack_metrics_classify(sql)` returns the `stmt_class` of a statement (`select`, `insert`, `update`, `delete`,
-  `ddl`, `transaction`, `prepare`, `execute`, `deallocate`, `copy` or `other`), decided by its first keyword after
-  leading whitespace, comments and opening parentheses.
+- `quack_metrics_classify(sql)` returns the `stmt_class` of a statement.
 
 ## Building
 
