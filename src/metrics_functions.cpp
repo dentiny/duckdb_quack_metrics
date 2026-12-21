@@ -127,8 +127,8 @@ void StatsFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk
 		}
 		output.data[0].Append(Value(sample.name));
 		output.data[1].Append(Value(sample.type));
-		output.data[2].Append(Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, std::move(label_names),
-		                                 std::move(label_values)));
+		output.data[2].Append(
+		    Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, std::move(label_names), std::move(label_values)));
 		output.data[3].Append(Value::DOUBLE(sample.value));
 		data.offset++;
 		count++;

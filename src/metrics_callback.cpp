@@ -27,8 +27,8 @@ void MetricsCallback::OnConnectionClosed(ClientContext &context) {
 void MetricsCallback::Register(DatabaseInstance &db) {
 	auto callback = make_shared_ptr<MetricsCallback>();
 	ExtensionCallback::Register(DBConfig::GetConfig(db), callback);
-	// Registered first, so a connection that opens meanwhile gets its state from OnConnectionOpened and Insert keeps it.
-	// The connections already open, like the one loading quack_metrics, are only tracked once they opt in.
+	// Registered first, so a connection that opens meanwhile gets its state from OnConnectionOpened and Insert keeps
+	// it. The connections already open, like the one loading quack_metrics, are only tracked once they opt in.
 	for (auto &context : ConnectionManager::Get(db).GetConnectionList()) {
 		context->registered_state->Insert(
 		    string(QueryMetricsState::KEY),

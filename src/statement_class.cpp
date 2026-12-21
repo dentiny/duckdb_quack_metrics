@@ -14,6 +14,7 @@ struct KeywordClass {
 	StatementClass statement_class;
 };
 
+// clang-format off
 constexpr KeywordClass KEYWORD_CLASSES[] = {
     {"SELECT", StatementClass::SELECT},
     {"WITH", StatementClass::SELECT},
@@ -45,6 +46,7 @@ constexpr KeywordClass KEYWORD_CLASSES[] = {
     {"EXPORT", StatementClass::COPY},
     {"IMPORT", StatementClass::COPY},
 };
+// clang-format on
 
 } // namespace
 

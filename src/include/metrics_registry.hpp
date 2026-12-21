@@ -102,7 +102,8 @@ private:
 	array<atomic<int64_t>, METRICS_ROLE_COUNT> open_connections {};
 	//! quack_transactions_total, one counter per (role, result, kind), at
 	//! (role * TRANSACTION_RESULT_COUNT + result) * TRANSACTION_KIND_COUNT + kind
-	array<atomic<uint64_t>, METRICS_ROLE_COUNT * TRANSACTION_RESULT_COUNT * TRANSACTION_KIND_COUNT> transactions_total {};
+	array<atomic<uint64_t>, METRICS_ROLE_COUNT * TRANSACTION_RESULT_COUNT * TRANSACTION_KIND_COUNT>
+	    transactions_total {};
 };
 
 } // namespace duckdb
