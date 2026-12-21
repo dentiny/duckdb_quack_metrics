@@ -1,5 +1,6 @@
 #include "metrics_functions.hpp"
 
+#include "metrics_callback.hpp"
 #include "metrics_registry.hpp"
 #include "query_metrics_state.hpp"
 
@@ -66,9 +67,12 @@ void TrackConnectionFunction(ClientContext &context, TableFunctionInput &data_p,
 		return;
 	}
 	auto role = data_p.bind_data->Cast<TrackConnectionData>().role;
-	auto state = context.registered_state->GetOrCreate<QueryMetricsState>(QueryMetricsState::KEY,
-	                                                                      MetricsRegistry::Get(context), role);
-	state->SetRole(role);
+	auto state = context.registered_state->Get<QueryMetricsState>(QueryMetricsState::KEY);
+	if (!state) {
+		throw InternalException("quack_metrics_track_current_connection: connection %d has no QueryMetricsState",
+		                        context.GetConnectionId());
+	}
+	state->Track(role);
 	output.data[0].Append(Value(MetricsRoleToString(role)));
 }
 
@@ -101,7 +105,7 @@ unique_ptr<FunctionData> StatsBind(ClientContext &context, TableFunctionBindInpu
 
 unique_ptr<GlobalTableFunctionState> StatsInit(ClientContext &context, TableFunctionInitInput &input) {
 	auto result = make_uniq<StatsData>();
-	result->samples = MetricsRegistry::Get(context)->Collect();
+	result->samples = MetricsCallback::GetRegistry(context)->Collect();
 	return std::move(result);
 }
 
@@ -144,7 +148,7 @@ void ResetFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk
 	if (SingleRowFinished(data_p)) {
 		return;
 	}
-	MetricsRegistry::Get(context)->Reset();
+	MetricsCallback::GetRegistry(context)->Reset();
 	output.data[0].Append(Value::BOOLEAN(true));
 }
 

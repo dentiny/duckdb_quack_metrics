@@ -7,14 +7,20 @@ Design: `ml-infra/docs/quack_metrics_design.md`. Targets DuckDB v2.0.1 and the q
 
 ## Status
 
-`LOAD quack_metrics` loads quack. Query and transaction metrics are recorded for connections that opt in; server
-sessions are not tracked automatically yet, and there is no Prometheus output yet.
+`LOAD quack_metrics` loads quack and records query and transaction metrics for:
+
+- every session `quack_serve` opens afterwards, as `role=server`;
+- connections that opt in, under the role they pass.
+
+Other connections are not tracked: on a server, the connection that runs `quack_serve`, health checks and metric
+scrapes stays out of the numbers. Sessions opened before the load are not tracked either. There is no Prometheus
+output yet.
 
 ```sql
 -- replaces LOAD quack; must run before quack_serve
 LOAD quack_metrics;
 
--- record the queries and transactions of this connection under role=client (or 'server')
+-- client side: record the queries and transactions of this connection under role=client
 CALL quack_metrics_track_current_connection(role := 'client');
 
 -- one row per series: name, type, labels MAP(VARCHAR, VARCHAR), value
@@ -26,7 +32,12 @@ SELECT * FROM quack_metrics_stats();
 | `quack_queries_total` | counter | `role`, `stmt_class`, `status` (`ok` / `error`) |
 | `quack_query_duration_seconds` | histogram (`_bucket`, `_sum`, `_count`) | `role`, `stmt_class`, `le` |
 | `quack_active_queries` | gauge | `role` |
+| `quack_open_connections` | gauge | `role` |
 | `quack_transactions_total` | counter | `role`, `result` (`commit` / `rollback`), `kind` (`read` / `write`) |
+
+On a server, `quack_open_connections{role="server"}` matches the rows of `quack_active_connections()`, except for a
+session that has not run anything yet: quack registers a session only after its connection opens, so a session is
+recognized at its first transaction.
 
 Every statement counts once, including each statement of a multi-statement query. Parser errors are raised before
 any hook runs and are not counted; binder and execution errors are counted with `status=error`. The duration runs
@@ -37,7 +48,7 @@ for write TPS. A transaction is a write once a statement that modifies an attach
 whether or not it then succeeds; writes to temporary objects only count as read. A failed commit counts as a
 rollback.
 
-`CALL quack_metrics_reset()` zeroes the counters and histograms, for tests.
+`CALL quack_metrics_reset()` zeroes the counters and histograms, for tests. Gauges are kept.
 
 Two more functions exist for tests and are not a stable interface:
 

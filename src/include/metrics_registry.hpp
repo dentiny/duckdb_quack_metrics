@@ -6,16 +6,12 @@
 #include "duckdb/common/array.hpp"
 #include "duckdb/common/atomic.hpp"
 #include "duckdb/common/pair.hpp"
-#include "duckdb/common/shared_ptr.hpp"
 #include "duckdb/common/string.hpp"
 #include "duckdb/common/vector.hpp"
 
 #include <cstdint>
 
 namespace duckdb {
-
-class ClientContext;
-class DatabaseInstance;
 
 //! The side of quack a tracked connection is on. The values of the `role` metric label.
 enum class MetricsRole : uint8_t {
@@ -85,15 +81,13 @@ public:
 	void QueryStarted(MetricsRole role);
 	void QueryFinished(MetricsRole role, StatementClass statement_class, QueryStatus status, uint64_t duration_ns);
 	void TransactionFinished(MetricsRole role, TransactionResult result, TransactionKind kind);
+	void ConnectionOpened(MetricsRole role);
+	void ConnectionClosed(MetricsRole role);
 
 	//! Zeroes counters and histograms. Gauges are kept: they count queries that are still running.
 	void Reset();
 	//! Every series, including the ones that are zero
 	vector<MetricSample> Collect() const;
-
-	//! Creates the registry of `db`. It is owned by an ExtensionCallback, so it lives as long as the database.
-	static void Register(DatabaseInstance &db);
-	static shared_ptr<MetricsRegistry> Get(ClientContext &context);
 
 private:
 	//! quack_queries_total, one counter per (role, stmt_class, status), at
@@ -103,6 +97,8 @@ private:
 	array<LatencyHistogram, METRICS_ROLE_COUNT * STATEMENT_CLASS_COUNT> query_durations;
 	//! quack_active_queries, one gauge per role: the queries between their QueryBegin and QueryEnd
 	array<atomic<int64_t>, METRICS_ROLE_COUNT> active_queries {};
+	//! quack_open_connections, one gauge per role: the tracked connections that are open
+	array<atomic<int64_t>, METRICS_ROLE_COUNT> open_connections {};
 	//! quack_transactions_total, one counter per (role, result, kind), at
 	//! (role * TRANSACTION_RESULT_COUNT + result) * TRANSACTION_KIND_COUNT + kind
 	array<atomic<uint64_t>, METRICS_ROLE_COUNT * TRANSACTION_RESULT_COUNT * TRANSACTION_KIND_COUNT> transactions_total {};

@@ -1,0 +1,75 @@
+# name: test/sql/server_sessions.test
+# description: the sessions quack_serve opens are tracked as role=server without opting in; other connections are not
+# group: [sql]
+
+require quack_metrics
+
+require httpfs
+
+statement ok
+SET quack_default_client_id='';
+
+test-env QUACK_SERVER quack:localhost
+
+# server; quack_server_con is opened before quack_metrics is loaded, so it is not tracked
+statement ok quack_db:quack_server_con
+LOAD quack_metrics;
+
+statement ok quack_db:quack_server_con
+CREATE TABLE t (a INTEGER);
+
+statement ok quack_db:quack_server_con
+set variable actual_listen_uri = (select listen_uri from quack_serve('{QUACK_SERVER}:0', token='asdf'));
+
+query I quack_db:quack_server_con
+set variable listen_uri = concat('''', getvariable('actual_listen_uri'), '''');
+
+set variable server <variable:quack_server_con:listen_uri>
+
+# a connection opened after the load that is not a quack session is not tracked either
+statement ok quack_db:other_con
+SELECT 1;
+
+query I quack_db:quack_server_con
+SELECT sum(value)::BIGINT FROM quack_metrics_stats() WHERE name = 'quack_queries_total' AND labels['role'] = 'server';
+----
+0
+
+# client
+statement ok
+ATTACH {server} AS remote (TOKEN 'asdf');
+
+statement ok
+INSERT INTO remote.t VALUES (1);
+
+# the server runs the insert in the BEGIN TRANSACTION and COMMIT the client sends
+query III quack_db:quack_server_con
+SELECT
+	sum(value) FILTER (WHERE name = 'quack_queries_total' AND labels['stmt_class'] = 'insert')::BIGINT,
+	sum(value) FILTER (WHERE name = 'quack_queries_total' AND labels['stmt_class'] = 'transaction') > 0,
+	sum(value) FILTER (WHERE name = 'quack_transactions_total' AND labels['kind'] = 'write')::BIGINT
+FROM quack_metrics_stats()
+WHERE labels['role'] = 'server';
+----
+1	true	1
+
+# one open server connection per quack session
+query II quack_db:quack_server_con
+SELECT
+	(SELECT value::BIGINT FROM quack_metrics_stats() WHERE name = 'quack_open_connections' AND labels['role'] = 'server'),
+	(SELECT count(*) FROM quack_active_connections());
+----
+1	1
+
+statement ok
+DETACH remote;
+
+query II quack_db:quack_server_con
+SELECT
+	(SELECT value::BIGINT FROM quack_metrics_stats() WHERE name = 'quack_open_connections' AND labels['role'] = 'server'),
+	(SELECT count(*) FROM quack_active_connections());
+----
+0	0
+
+statement ok quack_db:quack_server_con
+call quack_stop({server});
