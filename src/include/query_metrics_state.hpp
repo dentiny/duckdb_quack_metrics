@@ -19,9 +19,10 @@ public:
 	//! Key of this state in ClientContext::registered_state
 	static constexpr const char *KEY = "quack_metrics";
 
-	//! The connection is tracked as a server if it turns out to be a quack session, and not tracked otherwise. quack
+	//! With `detect_quack_session`, the connection is tracked as a server if it turns out to be a quack session. quack
 	//! registers its session state after the connection opens, so this is decided at the first transaction or query.
-	explicit QueryMetricsState(shared_ptr<MetricsRegistry> registry);
+	//! Otherwise, and for any other connection, it is only tracked once it opts in.
+	QueryMetricsState(shared_ptr<MetricsRegistry> registry, bool detect_quack_session);
 
 	//! Tracks the connection under `role`, from its next transaction and query on
 	void Track(MetricsRole role);
@@ -46,7 +47,7 @@ private:
 	void TransactionFinished(MetaTransaction &transaction, TransactionResult result);
 
 	shared_ptr<MetricsRegistry> registry;
-	Tracking tracking = Tracking::UNDECIDED;
+	Tracking tracking;
 	//! Only meaningful when TRACKED
 	MetricsRole role = MetricsRole::CLIENT;
 

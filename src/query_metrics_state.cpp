@@ -6,7 +6,8 @@
 
 namespace duckdb {
 
-QueryMetricsState::QueryMetricsState(shared_ptr<MetricsRegistry> registry_p) : registry(std::move(registry_p)) {
+QueryMetricsState::QueryMetricsState(shared_ptr<MetricsRegistry> registry_p, bool detect_quack_session)
+    : registry(std::move(registry_p)), tracking(detect_quack_session ? Tracking::UNDECIDED : Tracking::UNTRACKED) {
 }
 
 void QueryMetricsState::Track(MetricsRole role_p) {

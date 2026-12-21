@@ -67,9 +67,11 @@ void TrackConnectionFunction(ClientContext &context, TableFunctionInput &data_p,
 		return;
 	}
 	auto role = data_p.bind_data->Cast<TrackConnectionData>().role;
-	// connections opened before quack_metrics was loaded have no state yet
-	auto state = context.registered_state->GetOrCreate<QueryMetricsState>(QueryMetricsState::KEY,
-	                                                                      MetricsCallback::GetRegistry(context));
+	auto state = context.registered_state->Get<QueryMetricsState>(QueryMetricsState::KEY);
+	if (!state) {
+		throw InternalException("quack_metrics_track_current_connection: connection %d has no QueryMetricsState",
+		                        context.GetConnectionId());
+	}
 	state->Track(role);
 	output.data[0].Append(Value(MetricsRoleToString(role)));
 }
