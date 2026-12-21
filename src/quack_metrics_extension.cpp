@@ -24,14 +24,14 @@ namespace duckdb {
 
 namespace {
 
-constexpr const char *QUACK_EXTENSION_NAME = "quack";
+constexpr std::string_view QUACK_EXTENSION_NAME = "quack";
 
 //! Loads quack from the extension directory (or the copy linked into this binary). Never installs: the objserver
 //! image has a read-only root filesystem and no network access to an extension repository at runtime.
 void LoadQuack(DatabaseInstance &db) {
 	auto &fs = FileSystem::GetFileSystem(db);
 	try {
-		ExtensionHelper::LoadExternalExtension(db, fs, ExtensionLoadOptions(QUACK_EXTENSION_NAME));
+		ExtensionHelper::LoadExternalExtension(db, fs, ExtensionLoadOptions(string(QUACK_EXTENSION_NAME)));
 	} catch (std::exception &ex) {
 		ErrorData error(ex);
 		throw InvalidInputException("quack_metrics requires the quack extension, which failed to load: %s",
@@ -71,7 +71,7 @@ unique_ptr<GlobalTableFunctionState> DebugConnectionsInit(ClientContext &context
 		DebugConnectionEntry entry;
 		entry.connection_id = connection->GetConnectionId();
 		entry.is_quack_session =
-		    connection->registered_state->Get<ClientContextState>(QUACK_SESSION_STATE_KEY) != nullptr;
+		    connection->registered_state->Get<ClientContextState>(string(QUACK_SESSION_STATE_KEY)) != nullptr;
 		result->entries.push_back(entry);
 	}
 	return std::move(result);
@@ -97,8 +97,9 @@ void DebugConnectionsFunction(ClientContext &context, TableFunctionInput &data_p
 //===--------------------------------------------------------------------===//
 void ClassifyFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	UnaryExecutor::Execute<string_t, string_t>(args.data[0], result, args.size(), [&](string_t sql) {
-		auto statement_class = ClassifyStatement(sql.GetData(), sql.GetSize());
-		return StringVector::AddString(result, StatementClassToString(statement_class));
+		auto statement_class = ClassifyStatement(std::string_view(sql.GetData(), sql.GetSize()));
+		auto label = StatementClassToString(statement_class);
+		return StringVector::AddString(result, label.data(), label.size());
 	});
 }
 

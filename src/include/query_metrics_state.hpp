@@ -7,17 +7,18 @@
 #include "duckdb/main/client_context_state.hpp"
 
 #include <chrono>
+#include <string_view>
 
 namespace duckdb {
 
 //! Key of the QuackSessionState that quack registers on the context of every server-side session it opens
-constexpr const char *QUACK_SESSION_STATE_KEY = "quack_session";
+constexpr std::string_view QUACK_SESSION_STATE_KEY = "quack_session";
 
 //! Records every statement and transaction of one tracked connection into the registry of its database
 class QueryMetricsState : public ClientContextState {
 public:
 	//! Key of this state in ClientContext::registered_state
-	static constexpr const char *KEY = "quack_metrics";
+	static constexpr std::string_view KEY = "quack_metrics";
 
 	//! With `detect_quack_session`, the connection is tracked as a server if it turns out to be a quack session. quack
 	//! registers its session state after the connection opens, so this is decided at the first transaction or query.

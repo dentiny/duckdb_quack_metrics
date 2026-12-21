@@ -13,8 +13,7 @@ Design: `ml-infra/docs/quack_metrics_design.md`. Targets DuckDB v2.0.1 and the q
 - connections that opt in, under the role they pass.
 
 Other connections are not tracked: on a server, the connection that runs `quack_serve`, health checks and metric
-scrapes stays out of the numbers. Sessions opened before the load are not tracked either. There is no Prometheus
-output yet.
+scrapes stays out of the numbers. Sessions opened before the load are not tracked either.
 
 ```sql
 -- replaces LOAD quack; must run before quack_serve
@@ -25,6 +24,9 @@ CALL quack_metrics_track_current_connection(role := 'client');
 
 -- one row per series: name, type, labels MAP(VARCHAR, VARCHAR), value
 SELECT * FROM quack_metrics_stats();
+
+-- the same series as Prometheus text exposition 0.0.4, for a scrape endpoint to return
+SELECT quack_metrics_prometheus();
 ```
 
 | Metric | Type | Labels |

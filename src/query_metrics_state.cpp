@@ -31,7 +31,7 @@ void QueryMetricsState::ConnectionClosed() {
 
 bool QueryMetricsState::IsTracked(ClientContext &context) {
 	if (tracking == Tracking::UNDECIDED) {
-		if (context.registered_state->Get<ClientContextState>(QUACK_SESSION_STATE_KEY)) {
+		if (context.registered_state->Get<ClientContextState>(string(QUACK_SESSION_STATE_KEY))) {
 			Track(MetricsRole::SERVER);
 		} else {
 			tracking = Tracking::UNTRACKED;
@@ -44,8 +44,7 @@ void QueryMetricsState::QueryBegin(ClientContext &context) {
 	if (!IsTracked(context)) {
 		return;
 	}
-	auto &query = context.GetCurrentQuery();
-	query_class = ClassifyStatement(query.c_str(), query.size());
+	query_class = ClassifyStatement(context.GetCurrentQuery());
 	query_role = role;
 	query_start = std::chrono::steady_clock::now();
 	in_query = true;

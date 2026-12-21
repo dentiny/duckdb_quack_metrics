@@ -5,6 +5,7 @@
 #include "duckdb/common/typedefs.hpp"
 
 #include <cstdint>
+#include <string_view>
 
 namespace duckdb {
 
@@ -21,7 +22,7 @@ public:
 	array<uint64_t, BUCKET_COUNT> BucketCounts() const;
 	uint64_t SumNanos() const;
 	//! The `le` label of a bucket, e.g. "0.0005" or "+Inf"
-	static const char *BucketLabel(idx_t bucket);
+	static std::string_view BucketLabel(idx_t bucket);
 
 private:
 	array<atomic<uint64_t>, BUCKET_COUNT> buckets {};

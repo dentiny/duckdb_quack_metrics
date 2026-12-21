@@ -12,9 +12,9 @@ constexpr uint64_t BUCKET_BOUNDS_NS[] = {
     5000000000ULL, 10000000000ULL, 30000000000ULL, 60000000000ULL,
 };
 
-constexpr const char *BUCKET_LABELS[] = {"0.0005", "0.001", "0.0025", "0.005", "0.01", "0.025",
-                                         "0.05",   "0.1",   "0.25",   "0.5",   "1",    "2.5",
-                                         "5",      "10",    "30",     "60",    "+Inf"};
+constexpr std::string_view BUCKET_LABELS[] = {"0.0005", "0.001", "0.0025", "0.005", "0.01", "0.025",
+                                              "0.05",   "0.1",   "0.25",   "0.5",   "1",    "2.5",
+                                              "5",      "10",    "30",     "60",    "+Inf"};
 
 static_assert(sizeof(BUCKET_BOUNDS_NS) / sizeof(BUCKET_BOUNDS_NS[0]) + 1 == LatencyHistogram::BUCKET_COUNT,
               "one bound per bucket except +Inf");
@@ -51,7 +51,7 @@ uint64_t LatencyHistogram::SumNanos() const {
 	return sum_ns.load(std::memory_order_relaxed);
 }
 
-const char *LatencyHistogram::BucketLabel(idx_t bucket) {
+std::string_view LatencyHistogram::BucketLabel(idx_t bucket) {
 	return BUCKET_LABELS[bucket];
 }
 

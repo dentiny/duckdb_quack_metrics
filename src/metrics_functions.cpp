@@ -2,9 +2,12 @@
 
 #include "metrics_callback.hpp"
 #include "metrics_registry.hpp"
+#include "prometheus_format.hpp"
 #include "query_metrics_state.hpp"
 
 #include "duckdb/common/exception.hpp"
+#include "duckdb/execution/expression_executor.hpp"
+#include "duckdb/function/scalar_function.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
@@ -67,7 +70,7 @@ void TrackConnectionFunction(ClientContext &context, TableFunctionInput &data_p,
 		return;
 	}
 	auto role = data_p.bind_data->Cast<TrackConnectionData>().role;
-	auto state = context.registered_state->Get<QueryMetricsState>(QueryMetricsState::KEY);
+	auto state = context.registered_state->Get<QueryMetricsState>(string(QueryMetricsState::KEY));
 	if (!state) {
 		throw InternalException("quack_metrics_track_current_connection: connection %d has no QueryMetricsState",
 		                        context.GetConnectionId());
@@ -133,6 +136,15 @@ void StatsFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk
 }
 
 //===--------------------------------------------------------------------===//
+// quack_metrics_prometheus()
+//===--------------------------------------------------------------------===//
+void PrometheusFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &context = state.GetContext();
+	Value text(RenderPrometheusText(MetricsCallback::GetRegistry(context)->Collect()));
+	result.Reference(text, count_t(args.size()));
+}
+
+//===--------------------------------------------------------------------===//
 // quack_metrics_reset()
 //===--------------------------------------------------------------------===//
 unique_ptr<FunctionData> ResetBind(ClientContext &context, TableFunctionBindInput &input,
@@ -161,6 +173,11 @@ void RegisterMetricsFunctions(ExtensionLoader &loader) {
 	loader.RegisterFunction(track_connection);
 
 	loader.RegisterFunction(TableFunction("quack_metrics_stats", {}, StatsFunction, StatsBind, StatsInit));
+
+	ScalarFunction prometheus("quack_metrics_prometheus", {}, LogicalType::VARCHAR, PrometheusFunction);
+	// a snapshot per call, never folded into a constant
+	prometheus.SetStability(FunctionStability::VOLATILE);
+	loader.RegisterFunction(prometheus);
 	loader.RegisterFunction(TableFunction("quack_metrics_reset", {}, ResetFunction, ResetBind, SingleRowInit));
 }
 

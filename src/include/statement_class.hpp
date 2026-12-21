@@ -3,6 +3,7 @@
 #include "duckdb/common/typedefs.hpp"
 
 #include <cstdint>
+#include <string_view>
 
 namespace duckdb {
 
@@ -27,9 +28,9 @@ constexpr idx_t STATEMENT_CLASS_COUNT = static_cast<idx_t>(StatementClass::COUNT
 
 //! Classifies `sql` by its first keyword, after leading whitespace, comments and opening parentheses. Runs on every
 //! query, so it must not allocate.
-StatementClass ClassifyStatement(const char *sql, idx_t size);
+StatementClass ClassifyStatement(std::string_view sql);
 
 //! The `stmt_class` label value, e.g. "select".
-const char *StatementClassToString(StatementClass statement_class);
+std::string_view StatementClassToString(StatementClass statement_class);
 
 } // namespace duckdb
