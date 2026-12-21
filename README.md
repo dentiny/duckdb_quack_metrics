@@ -1,40 +1,198 @@
 # quack_metrics
 
-A DuckDB extension that adds query-level metrics (query counts, latency histograms, errors, transactions) to
-[quack](https://github.com/duckdb/duckdb-quack) servers and clients, exported in Prometheus format.
+Query metrics for [quack](https://github.com/duckdb/duckdb-quack), the DuckDB extension that serves a database over
+the network (`quack_serve`) and attaches remote ones (`ATTACH 'quack:...'`).
 
-Design: `ml-infra/docs/quack_metrics_design.md`. Targets DuckDB v2.0.1 and the quack build that ships with it.
+quack itself does not tell you how a server is doing: how many queries and transactions it runs per second, how long
+they take, how many fail, how many clients are connected. `quack_metrics` records this on both sides of the
+connection, for every statement and transaction, and makes it available two ways:
 
-## Usage
+- as Prometheus metrics (counters, gauges and latency histograms), for dashboards and alerts in Grafana;
+- as SQL functions, including a ready-made summary of QPS, TPS, error rate and latency percentiles over the last
+  minute, for a quick look without any monitoring stack.
 
-`LOAD quack_metrics` loads quack and records query and transaction metrics for:
+Recording costs two clock reads and a few atomic increments per statement, and runs no background threads.
 
-- every session `quack_serve` opens afterwards, as `role=server`;
-- connections that opt in, under the role they pass.
-
-Other connections are not tracked: on a server, the connection that runs `quack_serve`, health checks and metric
-scrapes stays out of the numbers. Sessions opened before the load are not tracked either.
+## Installation
 
 ```sql
--- replaces LOAD quack; must run before quack_serve
+INSTALL quack;
+FORCE INSTALL quack_metrics FROM community;
 LOAD quack_metrics;
-
--- client side: record the queries and transactions of this connection under role=client
-CALL quack_metrics_track_current_connection(role := 'client');
-
--- one row per series: name, type, labels MAP(VARCHAR, VARCHAR), value
-SELECT * FROM quack_metrics_stats();
-
--- the same series as Prometheus text exposition 0.0.4, for a scrape endpoint to return
-SELECT quack_metrics_prometheus();
-
--- QPS, TPS and latency per role over the last minute
-SELECT * FROM quack_metrics_summary();
 ```
+
+`LOAD quack_metrics` loads quack as well, so it replaces `LOAD quack`. It never installs quack, so that it also works
+offline and on read-only file systems: install quack first. Requires DuckDB v2.0.1.
+
+## Server side
+
+Load the extension before starting the server:
+
+```sql
+LOAD quack_metrics;
+CALL quack_serve('quack:0.0.0.0:9494', token = 'secret');
+```
+
+Every session `quack_serve` opens from then on is recorded with `role=server`. Nothing else is: the connection that
+runs `quack_serve`, health checks and metric scrapes stay out of the numbers. Sessions opened before the load are not
+recorded either, which is why the load must come first.
+
+### Reading the metrics in SQL
+
+From any connection to the server's database:
+
+```sql
+-- QPS, error rate, latency percentiles and TPS over the last minute, one row per role
+SELECT qps, error_rate, p50_ms, p99_ms, write_tps, open_connections
+FROM quack_metrics_summary()
+WHERE role = 'server';
+
+-- the same over the last 5 minutes
+FROM quack_metrics_summary(window_size := INTERVAL 5 MINUTES);
+
+-- every raw counter, gauge and histogram bucket, one row per series
+FROM quack_metrics_stats();
+```
+
+A client can read them too, through quack:
+
+```sql
+FROM remote.query('FROM quack_metrics_summary() WHERE role = ''server''');
+```
+
+That query runs in a server session, so it is itself counted as a server statement.
+
+### Exposing the metrics to Prometheus
+
+`quack_metrics_prometheus()` returns every series in the Prometheus text exposition format 0.0.4. The extension does
+not open a port: the process that hosts the server returns this value from an HTTP endpoint, typically `/metrics`,
+with `Content-Type: text/plain; version=0.0.4`.
+
+For example, a server hosted by a Python process:
+
+```python
+import duckdb
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+db = duckdb.connect("server.duckdb")
+db.execute("LOAD quack_metrics")
+db.execute("CALL quack_serve('quack:0.0.0.0:9494', token = 'secret')")
+
+
+class MetricsHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/metrics":
+            self.send_error(404)
+            return
+        # a connection of its own, opened after the load: scrapes are not counted
+        with db.cursor() as con:
+            body = con.execute("SELECT quack_metrics_prometheus()").fetchone()[0].encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; version=0.0.4")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+HTTPServer(("0.0.0.0", 9495), MetricsHandler).serve_forever()
+```
+
+Then point Prometheus at it:
+
+```yaml
+scrape_configs:
+  - job_name: quack
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["quack-server:9495"]
+```
+
+On Kubernetes, a `ServiceMonitor` or `PodMonitor` on the same port and path does the same.
+
+Useful queries for a dashboard:
+
+```promql
+# QPS, without the transaction control statements quack clients send around remote work
+sum(rate(quack_queries_total{role="server", stmt_class!="transaction"}[1m]))
+
+# write TPS
+sum(rate(quack_transactions_total{role="server", result="commit", kind="write"}[1m]))
+
+# p99 latency
+histogram_quantile(0.99,
+  sum by (le) (rate(quack_query_duration_seconds_bucket{role="server", stmt_class!="transaction"}[5m])))
+
+# error rate
+sum(rate(quack_queries_total{role="server", status="error"}[5m]))
+  / sum(rate(quack_queries_total{role="server"}[5m]))
+
+# connected clients
+sum(quack_open_connections{role="server"})
+```
+
+## Client side
+
+On a client, connections opt in, so that only the ones talking to a quack server are recorded:
+
+```sql
+LOAD quack_metrics;
+ATTACH 'quack:quack-server:9494' AS remote (TOKEN 'secret');
+CALL quack_metrics_track_current_connection();
+```
+
+From then on, the statements and transactions of this connection are recorded with `role=client`, including the time
+spent waiting for the server. Opting in is per connection: with a connection pool, call it on every connection when it
+opens.
+
+The client's metrics live in the client process and are read the same way as on the server, with
+`quack_metrics_summary()`, `quack_metrics_stats()` or `quack_metrics_prometheus()`:
+
+```sql
+SELECT qps, p99_ms, error_rate FROM quack_metrics_summary() WHERE role = 'client';
+```
+
+To get them into Prometheus, expose `quack_metrics_prometheus()` from the client application like on the server. Each
+client process keeps its own numbers; Prometheus adds them up with `sum(...)` across instances. The PromQL queries
+above work with `role="client"`. For client QPS, also add `stmt_class!~"prepare|deallocate"`, so that a parameterized
+query counts once, as its `execute`.
+
+## Functions
+
+| Function | Returns |
+| --- | --- |
+| `quack_metrics_summary(window_size := INTERVAL 60 SECONDS)` | Table, one row per role, over a recent window: see below |
+| `quack_metrics_stats()` | Table, one row per series: `name VARCHAR, type VARCHAR, labels MAP(VARCHAR, VARCHAR), value DOUBLE` |
+| `quack_metrics_prometheus()` | `VARCHAR`: every series in the Prometheus text exposition format 0.0.4 |
+| `quack_metrics_track_current_connection(role := 'client')` | Records the current connection under `role` (`client` or `server`) from its next statement on |
+| `quack_metrics_reset()` | Zeroes the counters and histograms, for tests. Gauges are kept. |
+
+### quack_metrics_summary
+
+Covers the last `window_size`, from 1 to 300 seconds; the window is shorter right after the load or a reset.
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `role` | `VARCHAR` | `server` or `client` |
+| `window_seconds` | `DOUBLE` | Length of the window the rates are over |
+| `qps` | `DOUBLE` | Statements per second |
+| `error_rate` | `DOUBLE` | Share of statements that failed; NULL without statements |
+| `avg_ms` | `DOUBLE` | Mean statement duration, in milliseconds; NULL without statements |
+| `p50_ms`, `p95_ms`, `p99_ms` | `DOUBLE` | Estimated duration percentiles, in milliseconds; NULL without statements |
+| `read_tps` | `DOUBLE` | Read-only transactions committed per second |
+| `write_tps` | `DOUBLE` | Write transactions committed per second |
+| `active_queries` | `BIGINT` | Statements running now |
+| `open_connections` | `BIGINT` | Recorded connections open now |
+
+- The statement columns leave out transaction control, `PREPARE` and `DEALLOCATE`: on a server the `BEGIN` and
+  `COMMIT` a quack client sends around remote work, and on a client the wrapping of a parameterized query, which then
+  counts once as its `EXECUTE`. The Prometheus series still count every statement.
+- Percentiles are interpolated within the histogram buckets, like Prometheus' `histogram_quantile`, so they are as
+  coarse as the buckets; durations over 60 seconds are reported as 60 seconds.
+- The window is exact to about a second.
 
 ## Metrics
 
-All metrics are kept per database and cover the tracked connections only. Every series is present from the start,
+All metrics are kept per database and cover the recorded connections only. Every series is present from the start,
 with a value of 0 until something is recorded.
 
 | Metric | Type | Labels | Meaning |
@@ -42,7 +200,7 @@ with a value of 0 until something is recorded.
 | `quack_queries_total` | counter | `role`, `stmt_class`, `status` | Statements that finished |
 | `quack_query_duration_seconds` | histogram | `role`, `stmt_class` | Statement duration, in seconds |
 | `quack_active_queries` | gauge | `role` | Statements running now |
-| `quack_open_connections` | gauge | `role` | Tracked connections open now |
+| `quack_open_connections` | gauge | `role` | Recorded connections open now |
 | `quack_transactions_total` | counter | `role`, `result`, `kind` | Transactions that finished |
 
 The histogram is exposed as `_bucket` (cumulative, with an `le` label), `_sum` and `_count` series. Its bucket upper
@@ -97,138 +255,23 @@ The two sides see different statements for the same work, so their counts do not
 - A quack client sends `BEGIN TRANSACTION` and `COMMIT` around remote work, which the server counts as
   `stmt_class=transaction`. After `ATTACH` and DDL, the client also loads the remote catalog, which the server counts
   as `select`.
-- Parameterized queries from `duckdb-objclient` run as `PREPARE`, `EXECUTE` and `DEALLOCATE` on the client; the server
-  only sees the SQL quack pushes down.
-
-### Common queries
-
-```promql
-# server QPS, without transaction control statements
-sum(rate(quack_queries_total{role="server", stmt_class!="transaction"}[1m]))
-
-# client QPS, counting each parameterized query once
-sum(rate(quack_queries_total{role="client", stmt_class!~"prepare|deallocate"}[1m]))
-
-# write TPS
-sum(rate(quack_transactions_total{role="server", result="commit", kind="write"}[1m]))
-
-# p99 latency
-histogram_quantile(0.99,
-  sum by (le) (rate(quack_query_duration_seconds_bucket{role="server", stmt_class!="transaction"}[5m])))
-
-# error rate
-sum(rate(quack_queries_total{role="server", status="error"}[5m]))
-  / sum(rate(quack_queries_total{role="server"}[5m]))
-```
-
-## Functions
-
-| Function | Returns |
-| --- | --- |
-| `quack_metrics_stats()` | Table, one row per series: `name VARCHAR, type VARCHAR, labels MAP(VARCHAR, VARCHAR), value DOUBLE` |
-| `quack_metrics_prometheus()` | `VARCHAR`: every series in the Prometheus text exposition format 0.0.4 |
-| `quack_metrics_summary(window_size := INTERVAL 60 SECONDS)` | Table, one row per role, over a recent window: see below |
-| `quack_metrics_track_current_connection(role := 'client')` | Tracks the current connection under `role` (`client` or `server`) from its next statement on |
-| `quack_metrics_reset()` | Zeroes the counters and histograms, for tests. Gauges are kept. |
-
-### quack_metrics_summary
-
-Without Prometheus, `quack_metrics_summary()` answers what the server or client is doing now. It covers the last
-`window_size`, from 1 to 300 seconds; the window is shorter right after the load or a reset.
-
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `role` | `VARCHAR` | `server` or `client` |
-| `window_seconds` | `DOUBLE` | Length of the window the rates are over |
-| `qps` | `DOUBLE` | Statements per second |
-| `error_rate` | `DOUBLE` | Share of statements that failed; NULL without statements |
-| `avg_ms` | `DOUBLE` | Mean statement duration, in milliseconds; NULL without statements |
-| `p50_ms`, `p95_ms`, `p99_ms` | `DOUBLE` | Estimated duration percentiles, in milliseconds; NULL without statements |
-| `read_tps` | `DOUBLE` | Read-only transactions committed per second |
-| `write_tps` | `DOUBLE` | Write transactions committed per second |
-| `active_queries` | `BIGINT` | Statements running now |
-| `open_connections` | `BIGINT` | Tracked connections open now |
-
-- The statement columns leave out transaction control, `PREPARE` and `DEALLOCATE`: on a server the `BEGIN` and
-  `COMMIT` a quack client sends around remote work, and on a client the wrapping of a parameterized query, which then
-  counts once as its `EXECUTE`. The Prometheus series still count every statement.
-- Percentiles are interpolated within the histogram buckets, like Prometheus' `histogram_quantile`, so they are as
-  coarse as the buckets; durations over 60 seconds are reported as 60 seconds.
-- The window is built from a snapshot of the totals taken at the start of each second in which a statement
-  finishes, so it is exact to about a second. With concurrent statements, a statement finishing while a snapshot is
-  taken can fall on either side of it.
-
-Two more functions exist for tests and are not a stable interface:
-
-- `quack_metrics_debug_connections()` lists the connections of the database and whether each one is a session opened
-  by `quack_serve`.
-- `quack_metrics_classify(sql)` returns the `stmt_class` of a statement.
+- Parameterized queries run as `PREPARE`, `EXECUTE` and `DEALLOCATE` on the client; the server only sees the SQL quack
+  pushes down.
 
 ## How it works
 
-`LOAD quack_metrics` loads quack from the extension directory (it never installs it) and registers an extension
-callback that owns the metrics registry of the database. Every connection opened afterwards gets a client context
-state that DuckDB calls at the start and end of each statement and transaction:
+`LOAD quack_metrics` loads quack and registers an extension callback that owns the metrics of the database. Every
+connection opened afterwards gets a client context state that DuckDB calls at the start and end of each statement
+and transaction:
 
 - At its first statement or transaction, the state checks whether quack registered a session on the connection; if so
-  it is tracked as `role=server`. Any other connection is tracked only once it calls
+  it is recorded as `role=server`. Any other connection is recorded only once it calls
   `quack_metrics_track_current_connection`.
 - At the start of a statement it reads `stmt_class` from the first keyword of the SQL text, without parsing or
   allocating, and takes the time. At the end it records the duration and whether the statement failed.
 - At the end of a transaction it records whether it committed and whether it wrote to an attached database.
 
-The registry holds one slot per combination of label values in fixed arrays, so a statement costs two clock reads
-and a few relaxed atomic increments, with no lock and no allocation. Nothing runs in the background: the functions
-read the registry when they are called.
-
-`quack_metrics_summary` needs the totals as they were a while ago. The first statement to finish in each new second
-copies the current totals into a ring of per-second snapshots, which takes a lock once per second; every other
-statement only compares the second it finished in with the last one. The summary subtracts the snapshot at the
-start of the window from the current totals.
-
-| Source | Contents |
-| --- | --- |
-| `quack_metrics_extension.cpp` | Entry point: loads quack, registers the callback and the functions, test-only functions |
-| `metrics_callback` | Owns the registry and attaches the per-connection state |
-| `query_metrics_state` | The per-connection state and its statement and transaction hooks |
-| `statement_class`, `sql_util` | `stmt_class` from the first keyword of a statement |
-| `metrics_labels` | The `role`, `status`, `result` and `kind` label values |
-| `metrics_registry` | The counters, gauges and histograms; `quack_metrics_stats` rows and summaries |
-| `latency_histogram` | Fixed-bucket duration histogram |
-| `metrics_history` | Per-second snapshots of the totals, for the summary |
-| `prometheus_format` | Prometheus text exposition |
-| `metrics_functions` | The SQL functions |
-
-## Building
-
-```sh
-git submodule update --init --recursive
-GEN=ninja make
-```
-
-quack and httpfs are built into the test binaries (see `extension_config.cmake`), which needs their vcpkg
-dependencies (OpenSSL, curl):
-
-```sh
-git clone https://github.com/Microsoft/vcpkg.git
-./vcpkg/bootstrap-vcpkg.sh
-export VCPKG_TOOLCHAIN_PATH=`pwd`/vcpkg/scripts/buildsystems/vcpkg.cmake
-```
-
-Outputs:
-
-- `build/release/extension/quack_metrics/quack_metrics.duckdb_extension`: the loadable extension
-- `build/release/test/unittest`: test runner with quack_metrics, quack and httpfs linked in
-- `build/release/duckdb`: shell with the same extensions linked in
-
-## Testing
-
-SQL tests live in `test/sql`:
-
-```sh
-make test
-```
-
-## Loading the built extension
-
-The binaries are unsigned, so DuckDB must run with `allow_unsigned_extensions` (`duckdb -unsigned`) to load them.
+Each combination of label values is a slot in a fixed array, so a statement costs two clock reads and a few relaxed
+atomic increments. For `quack_metrics_summary`, the first statement to finish in each new second also copies the
+totals into a ring of per-second snapshots; the summary subtracts the snapshot at the start of the window from the
+current totals.
