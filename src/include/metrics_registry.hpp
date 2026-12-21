@@ -43,6 +43,31 @@ constexpr idx_t QUERY_STATUS_COUNT = static_cast<idx_t>(QueryStatus::COUNT);
 
 const char *QueryStatusToString(QueryStatus status);
 
+//! How a transaction ended. The values of the `result` metric label.
+enum class TransactionResult : uint8_t {
+	COMMIT,
+	ROLLBACK,
+	//! Number of results, not a result
+	COUNT
+};
+
+constexpr idx_t TRANSACTION_RESULT_COUNT = static_cast<idx_t>(TransactionResult::COUNT);
+
+const char *TransactionResultToString(TransactionResult result);
+
+//! Whether a transaction wrote to an attached database. The values of the `kind` metric label. Writes to temporary
+//! objects only are private to the connection and count as read.
+enum class TransactionKind : uint8_t {
+	READ,
+	WRITE,
+	//! Number of kinds, not a kind
+	COUNT
+};
+
+constexpr idx_t TRANSACTION_KIND_COUNT = static_cast<idx_t>(TransactionKind::COUNT);
+
+const char *TransactionKindToString(TransactionKind kind);
+
 //! One sample of a metric, as in the Prometheus text format: a histogram is flattened into its `_bucket` (cumulative,
 //! with an `le` label), `_sum` and `_count` series.
 struct MetricSample {
@@ -59,6 +84,7 @@ class MetricsRegistry {
 public:
 	void QueryStarted(MetricsRole role);
 	void QueryFinished(MetricsRole role, StatementClass statement_class, QueryStatus status, uint64_t duration_ns);
+	void TransactionFinished(MetricsRole role, TransactionResult result, TransactionKind kind);
 
 	//! Zeroes counters and histograms. Gauges are kept: they count queries that are still running.
 	void Reset();
@@ -77,6 +103,9 @@ private:
 	array<LatencyHistogram, METRICS_ROLE_COUNT * STATEMENT_CLASS_COUNT> query_durations;
 	//! quack_active_queries, one gauge per role: the queries between their QueryBegin and QueryEnd
 	array<atomic<int64_t>, METRICS_ROLE_COUNT> active_queries {};
+	//! quack_transactions_total, one counter per (role, result, kind), at
+	//! (role * TRANSACTION_RESULT_COUNT + result) * TRANSACTION_KIND_COUNT + kind
+	array<atomic<uint64_t>, METRICS_ROLE_COUNT * TRANSACTION_RESULT_COUNT * TRANSACTION_KIND_COUNT> transactions_total {};
 };
 
 } // namespace duckdb

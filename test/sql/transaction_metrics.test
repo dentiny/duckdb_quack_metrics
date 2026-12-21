@@ -1,0 +1,42 @@
+# name: test/sql/transaction_metrics.test
+# description: connections that opt in record quack_transactions_total by result and kind
+# group: [sql]
+
+require quack_metrics
+
+statement ok
+CREATE TABLE t (a INTEGER PRIMARY KEY);
+
+statement ok
+CALL quack_metrics_track_current_connection(role := 'client');
+
+# autocommit read and write
+statement ok
+SELECT 1;
+
+statement ok
+INSERT INTO t VALUES (1);
+
+# explicit commit and rollback
+statement ok
+BEGIN; INSERT INTO t VALUES (2); COMMIT;
+
+statement ok
+BEGIN; INSERT INTO t VALUES (3); ROLLBACK;
+
+# a failing statement rolls its transaction back
+statement error
+INSERT INTO t VALUES (1);
+----
+violates primary key constraint
+
+# neither the transaction of the call that opts in nor the one of this query is counted
+query III
+SELECT labels['result'], labels['kind'], value::BIGINT
+FROM quack_metrics_stats()
+WHERE name = 'quack_transactions_total' AND labels['role'] = 'client' AND value > 0
+ORDER BY ALL;
+----
+commit	read	1
+commit	write	2
+rollback	write	2

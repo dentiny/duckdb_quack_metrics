@@ -19,6 +19,12 @@ idx_t QueriesTotalIndex(MetricsRole role, StatementClass statement_class, QueryS
 	return SeriesIndex(role, statement_class) * QUERY_STATUS_COUNT + static_cast<idx_t>(status);
 }
 
+idx_t TransactionsTotalIndex(MetricsRole role, TransactionResult result, TransactionKind kind) {
+	return (static_cast<idx_t>(role) * TRANSACTION_RESULT_COUNT + static_cast<idx_t>(result)) *
+	           TRANSACTION_KIND_COUNT +
+	       static_cast<idx_t>(kind);
+}
+
 class MetricsCallback : public ExtensionCallback {
 public:
 	shared_ptr<MetricsRegistry> registry = make_shared_ptr<MetricsRegistry>();
@@ -61,6 +67,30 @@ const char *QueryStatusToString(QueryStatus status) {
 	throw InternalException("Unknown QueryStatus %d", static_cast<int>(status));
 }
 
+const char *TransactionResultToString(TransactionResult result) {
+	switch (result) {
+	case TransactionResult::COMMIT:
+		return "commit";
+	case TransactionResult::ROLLBACK:
+		return "rollback";
+	case TransactionResult::COUNT:
+		break;
+	}
+	throw InternalException("Unknown TransactionResult %d", static_cast<int>(result));
+}
+
+const char *TransactionKindToString(TransactionKind kind) {
+	switch (kind) {
+	case TransactionKind::READ:
+		return "read";
+	case TransactionKind::WRITE:
+		return "write";
+	case TransactionKind::COUNT:
+		break;
+	}
+	throw InternalException("Unknown TransactionKind %d", static_cast<int>(kind));
+}
+
 void MetricsRegistry::QueryStarted(MetricsRole role) {
 	active_queries[static_cast<idx_t>(role)].fetch_add(1, std::memory_order_relaxed);
 }
@@ -72,8 +102,15 @@ void MetricsRegistry::QueryFinished(MetricsRole role, StatementClass statement_c
 	active_queries[static_cast<idx_t>(role)].fetch_sub(1, std::memory_order_relaxed);
 }
 
+void MetricsRegistry::TransactionFinished(MetricsRole role, TransactionResult result, TransactionKind kind) {
+	transactions_total[TransactionsTotalIndex(role, result, kind)].fetch_add(1, std::memory_order_relaxed);
+}
+
 void MetricsRegistry::Reset() {
 	for (auto &counter : queries_total) {
+		counter.store(0, std::memory_order_relaxed);
+	}
+	for (auto &counter : transactions_total) {
 		counter.store(0, std::memory_order_relaxed);
 	}
 	for (auto &histogram : query_durations) {
@@ -84,8 +121,10 @@ void MetricsRegistry::Reset() {
 vector<MetricSample> MetricsRegistry::Collect() const {
 	vector<MetricSample> samples;
 	// per role: per stmt_class one counter per status plus the histogram's buckets, _sum and _count; then the gauge
+	// and one counter per transaction result and kind
 	samples.reserve(METRICS_ROLE_COUNT *
-	                (STATEMENT_CLASS_COUNT * (QUERY_STATUS_COUNT + LatencyHistogram::BUCKET_COUNT + 2) + 1));
+	                (STATEMENT_CLASS_COUNT * (QUERY_STATUS_COUNT + LatencyHistogram::BUCKET_COUNT + 2) + 1 +
+	                 TRANSACTION_RESULT_COUNT * TRANSACTION_KIND_COUNT));
 	for (idx_t r = 0; r < METRICS_ROLE_COUNT; r++) {
 		auto role = static_cast<MetricsRole>(r);
 		string role_label = MetricsRoleToString(role);
@@ -126,6 +165,19 @@ vector<MetricSample> MetricsRegistry::Collect() const {
 		                   "gauge",
 		                   {{"role", role_label}},
 		                   static_cast<double>(active_queries[r].load(std::memory_order_relaxed))});
+		for (idx_t t = 0; t < TRANSACTION_RESULT_COUNT; t++) {
+			auto result = static_cast<TransactionResult>(t);
+			for (idx_t k = 0; k < TRANSACTION_KIND_COUNT; k++) {
+				auto kind = static_cast<TransactionKind>(k);
+				auto value = transactions_total[TransactionsTotalIndex(role, result, kind)].load(std::memory_order_relaxed);
+				samples.push_back({"quack_transactions_total",
+				                   "counter",
+				                   {{"role", role_label},
+				                    {"result", TransactionResultToString(result)},
+				                    {"kind", TransactionKindToString(kind)}},
+				                   static_cast<double>(value)});
+			}
+		}
 	}
 	return samples;
 }
