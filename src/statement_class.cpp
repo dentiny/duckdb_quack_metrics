@@ -86,6 +86,8 @@ const char *StatementClassToString(StatementClass statement_class) {
 		return "copy";
 	case StatementClass::OTHER:
 		return "other";
+	case StatementClass::COUNT:
+		break;
 	}
 	throw InternalException("Unknown StatementClass %d", static_cast<int>(statement_class));
 }

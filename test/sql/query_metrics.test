@@ -1,0 +1,96 @@
+# name: test/sql/query_metrics.test
+# description: connections that opt in record quack_queries_total, quack_query_duration_seconds and quack_active_queries
+# group: [sql]
+
+require quack_metrics
+
+# the nonzero quack_queries_total series of a role; a query that reads them is not counted in its own result
+statement ok
+CREATE MACRO queries(metric_role) AS TABLE
+SELECT labels['stmt_class'], labels['status'], value::BIGINT
+FROM quack_metrics_stats()
+WHERE name = 'quack_queries_total' AND labels['role'] = metric_role AND value > 0
+ORDER BY ALL;
+
+# queries before the opt-in, and the call that opts in, are not counted
+statement ok
+SELECT 1;
+
+statement ok
+CALL quack_metrics_track_current_connection(role := 'client');
+
+query III
+FROM queries('client');
+----
+
+statement ok
+CREATE TABLE t (a INTEGER);
+
+statement ok
+INSERT INTO t VALUES (1);
+
+# binder errors are counted, parser errors are not
+statement error
+SELECT * FROM missing_table;
+----
+Catalog Error
+
+statement error
+SELEC 1;
+----
+Parser Error
+
+# each statement of a multi-statement query is counted
+statement ok
+BEGIN; UPDATE t SET a = 2; COMMIT;
+
+query III
+FROM queries('client');
+----
+ddl	ok	1
+insert	ok	1
+select	error	1
+select	ok	1
+transaction	ok	2
+update	ok	1
+
+# the histogram has the 8 queries counted so far; the only active query is this one
+query II
+SELECT
+	sum(value) FILTER (WHERE name = 'quack_query_duration_seconds_count')::BIGINT,
+	sum(value) FILTER (WHERE name = 'quack_active_queries')::BIGINT
+FROM quack_metrics_stats()
+WHERE labels['role'] = 'client';
+----
+8	1
+
+# reset zeroes the counters; the reset itself is counted once it finishes
+statement ok
+CALL quack_metrics_reset();
+
+query III
+FROM queries('client');
+----
+other	ok	1
+
+# another connection is tracked on its own, under its own role
+statement ok con2
+SELECT 1;
+
+query I con2
+CALL quack_metrics_track_current_connection(role := 'server');
+----
+server
+
+statement ok con2
+SELECT 1;
+
+query III
+FROM queries('server');
+----
+select	ok	1
+
+statement error
+CALL quack_metrics_track_current_connection(role := 'proxy');
+----
+role must be 'server' or 'client'

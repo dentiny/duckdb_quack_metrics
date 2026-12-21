@@ -1,6 +1,8 @@
 #define DUCKDB_EXTENSION_MAIN
 
 #include "quack_metrics_extension.hpp"
+#include "metrics_functions.hpp"
+#include "metrics_registry.hpp"
 #include "statement_class.hpp"
 
 #include "duckdb/common/error_data.hpp"
@@ -53,6 +55,8 @@ struct DebugConnectionsData : public GlobalTableFunctionState {
 
 unique_ptr<FunctionData> DebugConnectionsBind(ClientContext &context, TableFunctionBindInput &input,
                                               vector<LogicalType> &return_types, vector<Identifier> &names) {
+	D_ASSERT(return_types.empty());
+	D_ASSERT(names.empty());
 	names.emplace_back("connection_id");
 	return_types.emplace_back(LogicalType::UBIGINT);
 
@@ -101,7 +105,9 @@ void ClassifyFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 
 void LoadInternal(ExtensionLoader &loader) {
 	LoadQuack(loader.GetDatabaseInstance());
+	MetricsRegistry::Register(loader.GetDatabaseInstance());
 
+	RegisterMetricsFunctions(loader);
 	loader.RegisterFunction(TableFunction("quack_metrics_debug_connections", {}, DebugConnectionsFunction,
 	                                      DebugConnectionsBind, DebugConnectionsInit));
 	loader.RegisterFunction(

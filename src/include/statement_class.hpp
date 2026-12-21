@@ -18,8 +18,12 @@ enum class StatementClass : uint8_t {
 	EXECUTE,
 	DEALLOCATE,
 	COPY,
-	OTHER
+	OTHER,
+	//! Number of classes, not a class
+	COUNT
 };
+
+constexpr idx_t STATEMENT_CLASS_COUNT = static_cast<idx_t>(StatementClass::COUNT);
 
 //! Classifies `sql` by its first keyword, after leading whitespace, comments and opening parentheses. Runs on every
 //! query, so it must not allocate.
