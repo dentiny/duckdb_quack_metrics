@@ -19,6 +19,8 @@ set(EXTENSION_SOURCES
     src/latency_histogram.cpp
     src/metrics_callback.cpp
     src/metrics_functions.cpp
+    src/metrics_history.cpp
+    src/metrics_labels.cpp
     src/metrics_registry.cpp
     src/prometheus_format.cpp
     src/query_metrics_state.cpp

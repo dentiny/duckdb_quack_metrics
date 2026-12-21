@@ -27,6 +27,9 @@ SELECT * FROM quack_metrics_stats();
 
 -- the same series as Prometheus text exposition 0.0.4, for a scrape endpoint to return
 SELECT quack_metrics_prometheus();
+
+-- QPS, TPS and latency per role over the last minute
+SELECT * FROM quack_metrics_summary();
 ```
 
 ## Metrics
@@ -124,8 +127,36 @@ sum(rate(quack_queries_total{role="server", status="error"}[5m]))
 | --- | --- |
 | `quack_metrics_stats()` | Table, one row per series: `name VARCHAR, type VARCHAR, labels MAP(VARCHAR, VARCHAR), value DOUBLE` |
 | `quack_metrics_prometheus()` | `VARCHAR`: every series in the Prometheus text exposition format 0.0.4 |
+| `quack_metrics_summary(window_size := INTERVAL 60 SECONDS)` | Table, one row per role, over a recent window: see below |
 | `quack_metrics_track_current_connection(role := 'client')` | Tracks the current connection under `role` (`client` or `server`) from its next statement on |
 | `quack_metrics_reset()` | Zeroes the counters and histograms, for tests. Gauges are kept. |
+
+### quack_metrics_summary
+
+Without Prometheus, `quack_metrics_summary()` answers what the server or client is doing now. It covers the last
+`window_size`, from 1 to 300 seconds; the window is shorter right after the load or a reset.
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `role` | `VARCHAR` | `server` or `client` |
+| `window_seconds` | `DOUBLE` | Length of the window the rates are over |
+| `qps` | `DOUBLE` | Statements per second |
+| `error_rate` | `DOUBLE` | Share of statements that failed; NULL without statements |
+| `avg_ms` | `DOUBLE` | Mean statement duration, in milliseconds; NULL without statements |
+| `p50_ms`, `p95_ms`, `p99_ms` | `DOUBLE` | Estimated duration percentiles, in milliseconds; NULL without statements |
+| `read_tps` | `DOUBLE` | Read-only transactions committed per second |
+| `write_tps` | `DOUBLE` | Write transactions committed per second |
+| `active_queries` | `BIGINT` | Statements running now |
+| `open_connections` | `BIGINT` | Tracked connections open now |
+
+- The statement columns leave out transaction control, `PREPARE` and `DEALLOCATE`: on a server the `BEGIN` and
+  `COMMIT` a quack client sends around remote work, and on a client the wrapping of a parameterized query, which then
+  counts once as its `EXECUTE`. The Prometheus series still count every statement.
+- Percentiles are interpolated within the histogram buckets, like Prometheus' `histogram_quantile`, so they are as
+  coarse as the buckets; durations over 60 seconds are reported as 60 seconds.
+- The window is built from a snapshot of the totals taken at the start of each second in which a statement
+  finishes, so it is exact to about a second. With concurrent statements, a statement finishing while a snapshot is
+  taken can fall on either side of it.
 
 Two more functions exist for tests and are not a stable interface:
 

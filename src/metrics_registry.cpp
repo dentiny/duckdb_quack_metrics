@@ -1,13 +1,32 @@
 #include "metrics_registry.hpp"
 
-#include "duckdb/common/exception.hpp"
-#include "duckdb/common/string_util.hpp"
+#include "duckdb/common/assert.hpp"
+
+#include <algorithm>
 
 namespace duckdb {
 
 namespace {
 
 constexpr double NANOS_PER_SECOND = 1e9;
+
+using SteadyTime = std::chrono::steady_clock::time_point;
+
+//! The whole second of the steady clock that `time` falls in
+int64_t SecondOf(SteadyTime time) {
+	return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
+}
+
+double SecondsOf(SteadyTime time) {
+	return std::chrono::duration<double>(time.time_since_epoch()).count();
+}
+
+//! Whether a statement of `statement_class` is part of the summary. Transaction control (including the BEGIN and
+//! COMMIT a quack client sends around remote work), PREPARE and DEALLOCATE wrap other statements, which are counted.
+bool CountsAsWork(StatementClass statement_class) {
+	return statement_class != StatementClass::TRANSACTION && statement_class != StatementClass::PREPARE &&
+	       statement_class != StatementClass::DEALLOCATE;
+}
 
 idx_t SeriesIndex(MetricsRole role, StatementClass statement_class) {
 	return static_cast<idx_t>(role) * STATEMENT_CLASS_COUNT + static_cast<idx_t>(statement_class);
@@ -24,63 +43,7 @@ idx_t TransactionsTotalIndex(MetricsRole role, TransactionResult result, Transac
 
 } // namespace
 
-std::string_view MetricsRoleToString(MetricsRole role) {
-	switch (role) {
-	case MetricsRole::SERVER:
-		return "server";
-	case MetricsRole::CLIENT:
-		return "client";
-	case MetricsRole::COUNT:
-		break;
-	}
-	throw InternalException("Unknown MetricsRole %d", static_cast<int>(role));
-}
-
-MetricsRole MetricsRoleFromString(const string &role) {
-	auto lower = StringUtil::Lower(role);
-	if (lower == "server") {
-		return MetricsRole::SERVER;
-	}
-	if (lower == "client") {
-		return MetricsRole::CLIENT;
-	}
-	throw InvalidInputException("role must be 'server' or 'client', not '%s'", role);
-}
-
-std::string_view QueryStatusToString(QueryStatus status) {
-	switch (status) {
-	case QueryStatus::OK:
-		return "ok";
-	case QueryStatus::ERROR:
-		return "error";
-	case QueryStatus::COUNT:
-		break;
-	}
-	throw InternalException("Unknown QueryStatus %d", static_cast<int>(status));
-}
-
-std::string_view TransactionResultToString(TransactionResult result) {
-	switch (result) {
-	case TransactionResult::COMMIT:
-		return "commit";
-	case TransactionResult::ROLLBACK:
-		return "rollback";
-	case TransactionResult::COUNT:
-		break;
-	}
-	throw InternalException("Unknown TransactionResult %d", static_cast<int>(result));
-}
-
-std::string_view TransactionKindToString(TransactionKind kind) {
-	switch (kind) {
-	case TransactionKind::READ:
-		return "read";
-	case TransactionKind::WRITE:
-		return "write";
-	case TransactionKind::COUNT:
-		break;
-	}
-	throw InternalException("Unknown TransactionKind %d", static_cast<int>(kind));
+MetricsRegistry::MetricsRegistry() : history(SecondOf(std::chrono::steady_clock::now())) {
 }
 
 void MetricsRegistry::QueryStarted(MetricsRole role) {
@@ -88,7 +51,11 @@ void MetricsRegistry::QueryStarted(MetricsRole role) {
 }
 
 void MetricsRegistry::QueryFinished(MetricsRole role, StatementClass statement_class, QueryStatus status,
-                                    uint64_t duration_ns) {
+                                    uint64_t duration_ns, SteadyTime end) {
+	auto second = SecondOf(end);
+	if (history.ClaimSecond(second)) {
+		history.Record(second, Totals());
+	}
 	query_durations[SeriesIndex(role, statement_class)].Record(duration_ns);
 	queries_total[QueriesTotalIndex(role, statement_class, status)].fetch_add(1, std::memory_order_relaxed);
 	active_queries[static_cast<idx_t>(role)].fetch_sub(1, std::memory_order_relaxed);
@@ -116,6 +83,7 @@ void MetricsRegistry::Reset() {
 	for (auto &histogram : query_durations) {
 		histogram.Reset();
 	}
+	history.Reset(SecondOf(std::chrono::steady_clock::now()));
 }
 
 vector<MetricSample> MetricsRegistry::Collect() const {
@@ -188,6 +156,59 @@ vector<MetricSample> MetricsRegistry::Collect() const {
 		}
 	}
 	return samples;
+}
+
+vector<RoleSummary> MetricsRegistry::Summarize(idx_t window_seconds) const {
+	D_ASSERT(window_seconds <= MetricsHistory::MAX_WINDOW_SECONDS);
+	auto now = std::chrono::steady_clock::now();
+	auto from_second = std::max(SecondOf(now) - static_cast<int64_t>(window_seconds), history.StartSecond());
+	auto current = Totals();
+	auto earlier = history.TotalsAt(from_second, current);
+	// a rate over less than a second is mostly noise
+	auto seconds = std::max(SecondsOf(now) - static_cast<double>(from_second), 1.0);
+
+	vector<RoleSummary> summaries;
+	summaries.reserve(METRICS_ROLE_COUNT);
+	for (idx_t r = 0; r < METRICS_ROLE_COUNT; r++) {
+		summaries.push_back({static_cast<MetricsRole>(r), seconds, current[r].Since(earlier[r]),
+		                     active_queries[r].load(std::memory_order_relaxed),
+		                     open_connections[r].load(std::memory_order_relaxed)});
+	}
+	return summaries;
+}
+
+MetricsTotals MetricsRegistry::Totals() const {
+	MetricsTotals totals;
+	for (idx_t r = 0; r < METRICS_ROLE_COUNT; r++) {
+		auto role = static_cast<MetricsRole>(r);
+		auto &role_totals = totals[r];
+		for (idx_t c = 0; c < STATEMENT_CLASS_COUNT; c++) {
+			auto statement_class = static_cast<StatementClass>(c);
+			if (!CountsAsWork(statement_class)) {
+				continue;
+			}
+			auto ok = queries_total[QueriesTotalIndex(role, statement_class, QueryStatus::OK)].load(
+			    std::memory_order_relaxed);
+			auto errors = queries_total[QueriesTotalIndex(role, statement_class, QueryStatus::ERROR)].load(
+			    std::memory_order_relaxed);
+			role_totals.queries += ok + errors;
+			role_totals.errors += errors;
+
+			auto &histogram = query_durations[SeriesIndex(role, statement_class)];
+			auto counts = histogram.BucketCounts();
+			for (idx_t bucket = 0; bucket < LatencyHistogram::BUCKET_COUNT; bucket++) {
+				role_totals.buckets[bucket] += counts[bucket];
+			}
+			role_totals.duration_ns += histogram.SumNanos();
+		}
+		role_totals.read_commits =
+		    transactions_total[TransactionsTotalIndex(role, TransactionResult::COMMIT, TransactionKind::READ)].load(
+		        std::memory_order_relaxed);
+		role_totals.write_commits =
+		    transactions_total[TransactionsTotalIndex(role, TransactionResult::COMMIT, TransactionKind::WRITE)].load(
+		        std::memory_order_relaxed);
+	}
+	return totals;
 }
 
 } // namespace duckdb
