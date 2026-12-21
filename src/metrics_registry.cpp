@@ -18,8 +18,7 @@ idx_t QueriesTotalIndex(MetricsRole role, StatementClass statement_class, QueryS
 }
 
 idx_t TransactionsTotalIndex(MetricsRole role, TransactionResult result, TransactionKind kind) {
-	return (static_cast<idx_t>(role) * TRANSACTION_RESULT_COUNT + static_cast<idx_t>(result)) *
-	           TRANSACTION_KIND_COUNT +
+	return (static_cast<idx_t>(role) * TRANSACTION_RESULT_COUNT + static_cast<idx_t>(result)) * TRANSACTION_KIND_COUNT +
 	       static_cast<idx_t>(kind);
 }
 
@@ -134,7 +133,8 @@ vector<MetricSample> MetricsRegistry::Collect() const {
 			string class_label(StatementClassToString(statement_class));
 			for (idx_t s = 0; s < QUERY_STATUS_COUNT; s++) {
 				auto status = static_cast<QueryStatus>(s);
-				auto value = queries_total[QueriesTotalIndex(role, statement_class, status)].load(std::memory_order_relaxed);
+				auto value =
+				    queries_total[QueriesTotalIndex(role, statement_class, status)].load(std::memory_order_relaxed);
 				samples.push_back({"quack_queries_total",
 				                   "counter",
 				                   {{"role", role_label},
@@ -176,7 +176,8 @@ vector<MetricSample> MetricsRegistry::Collect() const {
 			auto result = static_cast<TransactionResult>(t);
 			for (idx_t k = 0; k < TRANSACTION_KIND_COUNT; k++) {
 				auto kind = static_cast<TransactionKind>(k);
-				auto value = transactions_total[TransactionsTotalIndex(role, result, kind)].load(std::memory_order_relaxed);
+				auto value =
+				    transactions_total[TransactionsTotalIndex(role, result, kind)].load(std::memory_order_relaxed);
 				samples.push_back({"quack_transactions_total",
 				                   "counter",
 				                   {{"role", role_label},
