@@ -1,0 +1,42 @@
+# name: test/sql/prometheus.test
+# description: quack_metrics_prometheus renders the metrics as Prometheus text
+# group: [sql]
+
+require quack_metrics
+
+statement ok
+CALL quack_metrics_track_current_connection();
+
+statement ok
+SELECT 42;
+
+# the SELECT 42 has finished; the query below is still running
+query I
+SELECT line FROM (SELECT unnest(string_split(quack_metrics_prometheus(), chr(10))) AS line)
+WHERE line IN (
+	'quack_queries_total{role="client",stmt_class="select",status="ok"} 1',
+	'quack_query_duration_seconds_bucket{role="client",stmt_class="select",le="+Inf"} 1',
+	'quack_query_duration_seconds_count{role="client",stmt_class="select"} 1',
+	'quack_active_queries{role="client"} 1'
+);
+----
+quack_queries_total{role="client",stmt_class="select",status="ok"} 1
+quack_query_duration_seconds_bucket{role="client",stmt_class="select",le="+Inf"} 1
+quack_query_duration_seconds_count{role="client",stmt_class="select"} 1
+quack_active_queries{role="client"} 1
+
+# one header per metric, although the series of both roles are interleaved
+query I
+SELECT line FROM (SELECT unnest(string_split(quack_metrics_prometheus(), chr(10))) AS line)
+WHERE line LIKE '# TYPE %';
+----
+# TYPE quack_queries_total counter
+# TYPE quack_query_duration_seconds histogram
+# TYPE quack_active_queries gauge
+# TYPE quack_open_connections gauge
+# TYPE quack_transactions_total counter
+
+query I
+SELECT ends_with(quack_metrics_prometheus(), chr(10));
+----
+true
