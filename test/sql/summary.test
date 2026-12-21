@@ -1,0 +1,36 @@
+# name: test/sql/summary.test
+# description: quack_metrics_summary reports rates and latencies per role over a recent window
+# group: [sql]
+
+require quack_metrics
+
+statement ok
+CALL quack_metrics_track_current_connection();
+
+statement ok
+CREATE TABLE t (i INTEGER);
+
+statement ok
+INSERT INTO t VALUES (1);
+
+statement ok
+SELECT * FROM t;
+
+statement error
+SELECT * FROM missing_table;
+----
+missing_table
+
+# one of the four statements failed; the summary itself is the active query
+query IIIIIIII
+SELECT role, qps > 0, error_rate, p50_ms <= p99_ms, read_tps > 0, write_tps > 0, active_queries, open_connections
+FROM quack_metrics_summary()
+ORDER BY role;
+----
+client	true	0.25	true	true	true	1	1
+server	false	NULL	NULL	false	false	0	0
+
+statement error
+FROM quack_metrics_summary(window_size := INTERVAL 10 MINUTES);
+----
+window_size must be between 1 and 300 seconds

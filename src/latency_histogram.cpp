@@ -1,5 +1,7 @@
 #include "latency_histogram.hpp"
 
+#include "duckdb/common/assert.hpp"
+
 namespace duckdb {
 
 namespace {
@@ -53,6 +55,11 @@ uint64_t LatencyHistogram::SumNanos() const {
 
 std::string_view LatencyHistogram::BucketLabel(idx_t bucket) {
 	return BUCKET_LABELS[bucket];
+}
+
+uint64_t LatencyHistogram::BucketBoundNanos(idx_t bucket) {
+	D_ASSERT(bucket < BUCKET_COUNT - 1);
+	return BUCKET_BOUNDS_NS[bucket];
 }
 
 } // namespace duckdb

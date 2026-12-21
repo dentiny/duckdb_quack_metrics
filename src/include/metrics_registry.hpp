@@ -1,6 +1,8 @@
 #pragma once
 
 #include "latency_histogram.hpp"
+#include "metrics_history.hpp"
+#include "metrics_labels.hpp"
 #include "statement_class.hpp"
 
 #include "duckdb/common/array.hpp"
@@ -9,61 +11,10 @@
 #include "duckdb/common/string.hpp"
 #include "duckdb/common/vector.hpp"
 
+#include <chrono>
 #include <cstdint>
-#include <string_view>
 
 namespace duckdb {
-
-//! The side of quack a tracked connection is on. The values of the `role` metric label.
-enum class MetricsRole : uint8_t {
-	SERVER,
-	CLIENT,
-	//! Number of roles, not a role
-	COUNT
-};
-
-constexpr idx_t METRICS_ROLE_COUNT = static_cast<idx_t>(MetricsRole::COUNT);
-
-std::string_view MetricsRoleToString(MetricsRole role);
-//! Parses a `role` argument, case-insensitively. Throws InvalidInputException for anything but server or client.
-MetricsRole MetricsRoleFromString(const string &role);
-
-//! How a query ended. The values of the `status` metric label.
-enum class QueryStatus : uint8_t {
-	OK,
-	ERROR,
-	//! Number of statuses, not a status
-	COUNT
-};
-
-constexpr idx_t QUERY_STATUS_COUNT = static_cast<idx_t>(QueryStatus::COUNT);
-
-std::string_view QueryStatusToString(QueryStatus status);
-
-//! How a transaction ended. The values of the `result` metric label.
-enum class TransactionResult : uint8_t {
-	COMMIT,
-	ROLLBACK,
-	//! Number of results, not a result
-	COUNT
-};
-
-constexpr idx_t TRANSACTION_RESULT_COUNT = static_cast<idx_t>(TransactionResult::COUNT);
-
-std::string_view TransactionResultToString(TransactionResult result);
-
-//! Whether a transaction wrote to an attached database. The values of the `kind` metric label. Writes to temporary
-//! objects only are private to the connection and count as read.
-enum class TransactionKind : uint8_t {
-	READ,
-	WRITE,
-	//! Number of kinds, not a kind
-	COUNT
-};
-
-constexpr idx_t TRANSACTION_KIND_COUNT = static_cast<idx_t>(TransactionKind::COUNT);
-
-std::string_view TransactionKindToString(TransactionKind kind);
 
 //! One sample of a metric, as in the Prometheus text format: a histogram is flattened into its `_bucket` (cumulative,
 //! with an `le` label), `_sum` and `_count` series.
@@ -75,12 +26,26 @@ struct MetricSample {
 	double value;
 };
 
+//! What one role did over a recent window
+struct RoleSummary {
+	MetricsRole role;
+	//! Length of the window, shorter than asked for when the metrics started or were reset within it
+	double seconds;
+	RoleTotals totals;
+	int64_t active_queries;
+	int64_t open_connections;
+};
+
 //! The metrics of one database. Every label is bounded, so each series is a slot in a fixed array, updated with
 //! relaxed atomics and no locks.
 class MetricsRegistry {
 public:
+	MetricsRegistry();
+
 	void QueryStarted(MetricsRole role);
-	void QueryFinished(MetricsRole role, StatementClass statement_class, QueryStatus status, uint64_t duration_ns);
+	//! `end` is when the statement finished
+	void QueryFinished(MetricsRole role, StatementClass statement_class, QueryStatus status, uint64_t duration_ns,
+	                   std::chrono::steady_clock::time_point end);
 	void TransactionFinished(MetricsRole role, TransactionResult result, TransactionKind kind);
 	void ConnectionOpened(MetricsRole role);
 	void ConnectionClosed(MetricsRole role);
@@ -89,8 +54,12 @@ public:
 	void Reset();
 	//! Every series, including the ones that are zero
 	vector<MetricSample> Collect() const;
+	//! One summary per role over the last `window_seconds`, at most MetricsHistory::MAX_WINDOW_SECONDS
+	vector<RoleSummary> Summarize(idx_t window_seconds) const;
 
 private:
+	MetricsTotals Totals() const;
+
 	//! quack_queries_total, one counter per (role, stmt_class, status), at
 	//! (role * STATEMENT_CLASS_COUNT + stmt_class) * QUERY_STATUS_COUNT + status
 	array<atomic<uint64_t>, METRICS_ROLE_COUNT * STATEMENT_CLASS_COUNT * QUERY_STATUS_COUNT> queries_total {};
@@ -104,6 +73,8 @@ private:
 	//! (role * TRANSACTION_RESULT_COUNT + result) * TRANSACTION_KIND_COUNT + kind
 	array<atomic<uint64_t>, METRICS_ROLE_COUNT * TRANSACTION_RESULT_COUNT * TRANSACTION_KIND_COUNT>
 	    transactions_total {};
+	//! Snapshots of Totals(), for Summarize
+	MetricsHistory history;
 };
 
 } // namespace duckdb

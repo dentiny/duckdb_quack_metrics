@@ -56,10 +56,10 @@ void QueryMetricsState::QueryEnd(ClientContext &context, optional_ptr<ErrorData>
 		return;
 	}
 	in_query = false;
-	auto elapsed = std::chrono::steady_clock::now() - query_start;
-	auto duration_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+	auto end = std::chrono::steady_clock::now();
+	auto duration_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(end - query_start).count();
 	auto status = error && error->HasError() ? QueryStatus::ERROR : QueryStatus::OK;
-	registry->QueryFinished(query_role, query_class, status, static_cast<uint64_t>(duration_ns));
+	registry->QueryFinished(query_role, query_class, status, static_cast<uint64_t>(duration_ns), end);
 }
 
 void QueryMetricsState::TransactionBegin(MetaTransaction &transaction, ClientContext &context) {

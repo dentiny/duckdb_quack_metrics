@@ -23,6 +23,8 @@ public:
 	uint64_t SumNanos() const;
 	//! The `le` label of a bucket, e.g. "0.0005" or "+Inf"
 	static std::string_view BucketLabel(idx_t bucket);
+	//! Upper bound of a bucket other than +Inf, in nanoseconds
+	static uint64_t BucketBoundNanos(idx_t bucket);
 
 private:
 	array<atomic<uint64_t>, BUCKET_COUNT> buckets {};
