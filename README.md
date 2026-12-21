@@ -41,14 +41,10 @@ Outputs:
 
 ## Testing
 
-```sh
-# SQL tests in test/sql
-make test
+SQL tests live in `test/sql`:
 
-# Load the built extension into a release DuckDB v2.0.1 CLI from an extension directory with autoinstall off,
-# the way duckdb-objserver does. Needs the official quack extension, by default from ~/.duckdb/extensions
-# (run `INSTALL quack` once in that CLI).
-make test_extension_dir
+```sh
+make test
 ```
 
 ## Loading the built extension
