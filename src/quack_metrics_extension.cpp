@@ -16,13 +16,15 @@
 
 namespace duckdb {
 
-static constexpr const char *QUACK_EXTENSION_NAME = "quack";
+namespace {
+
+constexpr const char *QUACK_EXTENSION_NAME = "quack";
 //! Key of the QuackSessionState that quack registers on the context of every server-side session it opens
-static constexpr const char *QUACK_SESSION_STATE_KEY = "quack_session";
+constexpr const char *QUACK_SESSION_STATE_KEY = "quack_session";
 
 //! Loads quack from the extension directory (or the copy linked into this binary). Never installs: the objserver
 //! image has a read-only root filesystem and no network access to an extension repository at runtime.
-static void LoadQuack(DatabaseInstance &db) {
+void LoadQuack(DatabaseInstance &db) {
 	auto &fs = FileSystem::GetFileSystem(db);
 	try {
 		ExtensionHelper::LoadExternalExtension(db, fs, ExtensionLoadOptions(QUACK_EXTENSION_NAME));
@@ -46,8 +48,8 @@ struct DebugConnectionsData : public GlobalTableFunctionState {
 	idx_t offset = 0;
 };
 
-static unique_ptr<FunctionData> DebugConnectionsBind(ClientContext &context, TableFunctionBindInput &input,
-                                                     vector<LogicalType> &return_types, vector<Identifier> &names) {
+unique_ptr<FunctionData> DebugConnectionsBind(ClientContext &context, TableFunctionBindInput &input,
+                                              vector<LogicalType> &return_types, vector<Identifier> &names) {
 	names.emplace_back("connection_id");
 	return_types.emplace_back(LogicalType::UBIGINT);
 
@@ -57,8 +59,7 @@ static unique_ptr<FunctionData> DebugConnectionsBind(ClientContext &context, Tab
 	return nullptr;
 }
 
-static unique_ptr<GlobalTableFunctionState> DebugConnectionsInit(ClientContext &context,
-                                                                 TableFunctionInitInput &input) {
+unique_ptr<GlobalTableFunctionState> DebugConnectionsInit(ClientContext &context, TableFunctionInitInput &input) {
 	auto result = make_uniq<DebugConnectionsData>();
 	for (auto &connection : ConnectionManager::Get(context).GetConnectionList()) {
 		DebugConnectionEntry entry;
@@ -70,7 +71,7 @@ static unique_ptr<GlobalTableFunctionState> DebugConnectionsInit(ClientContext &
 	return std::move(result);
 }
 
-static void DebugConnectionsFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk &output) {
+void DebugConnectionsFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk &output) {
 	auto &data = data_p.global_state->Cast<DebugConnectionsData>();
 	auto &connection_id = output.data[0];
 	auto &is_quack_session = output.data[1];
@@ -85,12 +86,14 @@ static void DebugConnectionsFunction(ClientContext &context, TableFunctionInput 
 	}
 }
 
-static void LoadInternal(ExtensionLoader &loader) {
+void LoadInternal(ExtensionLoader &loader) {
 	LoadQuack(loader.GetDatabaseInstance());
 
 	loader.RegisterFunction(TableFunction("quack_metrics_debug_connections", {}, DebugConnectionsFunction,
 	                                      DebugConnectionsBind, DebugConnectionsInit));
 }
+
+} // namespace
 
 void QuackMetricsExtension::Load(ExtensionLoader &loader) {
 	LoadInternal(loader);
