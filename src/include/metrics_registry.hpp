@@ -58,21 +58,24 @@ public:
 	vector<RoleSummary> Summarize(idx_t window_seconds) const;
 
 private:
+	//! The series of one role
+	struct RoleMetrics {
+		//! quack_queries_total, one counter per stmt_class and status
+		array<array<atomic<uint64_t>, QUERY_STATUS_COUNT>, STATEMENT_CLASS_COUNT> queries_total {};
+		//! quack_query_duration_seconds, one histogram per stmt_class
+		array<LatencyHistogram, STATEMENT_CLASS_COUNT> query_durations;
+		//! quack_active_queries: the queries between their QueryBegin and QueryEnd
+		atomic<int64_t> active_queries {0};
+		//! quack_open_connections: the tracked connections that are open
+		atomic<int64_t> open_connections {0};
+		//! quack_transactions_total, one counter per result and kind
+		array<array<atomic<uint64_t>, TRANSACTION_KIND_COUNT>, TRANSACTION_RESULT_COUNT> transactions_total {};
+	};
+
 	MetricsTotals Totals() const;
 
-	//! quack_queries_total, one counter per (role, stmt_class, status), at
-	//! (role * STATEMENT_CLASS_COUNT + stmt_class) * QUERY_STATUS_COUNT + status
-	array<atomic<uint64_t>, METRICS_ROLE_COUNT * STATEMENT_CLASS_COUNT * QUERY_STATUS_COUNT> queries_total {};
-	//! quack_query_duration_seconds, one histogram per (role, stmt_class), at role * STATEMENT_CLASS_COUNT + stmt_class
-	array<LatencyHistogram, METRICS_ROLE_COUNT * STATEMENT_CLASS_COUNT> query_durations;
-	//! quack_active_queries, one gauge per role: the queries between their QueryBegin and QueryEnd
-	array<atomic<int64_t>, METRICS_ROLE_COUNT> active_queries {};
-	//! quack_open_connections, one gauge per role: the tracked connections that are open
-	array<atomic<int64_t>, METRICS_ROLE_COUNT> open_connections {};
-	//! quack_transactions_total, one counter per (role, result, kind), at
-	//! (role * TRANSACTION_RESULT_COUNT + result) * TRANSACTION_KIND_COUNT + kind
-	array<atomic<uint64_t>, METRICS_ROLE_COUNT * TRANSACTION_RESULT_COUNT * TRANSACTION_KIND_COUNT>
-	    transactions_total {};
+	//! One per role, indexed by MetricsRole
+	array<RoleMetrics, METRICS_ROLE_COUNT> roles;
 	//! Snapshots of Totals(), for Summarize
 	MetricsHistory history;
 };

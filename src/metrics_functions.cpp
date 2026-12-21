@@ -4,6 +4,7 @@
 #include "metrics_registry.hpp"
 #include "prometheus_format.hpp"
 #include "query_metrics_state.hpp"
+#include "table_function_rows.hpp"
 
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/types/interval.hpp"
@@ -83,11 +84,6 @@ void TrackConnectionFunction(ClientContext &context, TableFunctionInput &data_p,
 //===--------------------------------------------------------------------===//
 // quack_metrics_stats()
 //===--------------------------------------------------------------------===//
-struct StatsData : public GlobalTableFunctionState {
-	vector<MetricSample> samples;
-	idx_t offset = 0;
-};
-
 unique_ptr<FunctionData> StatsBind(ClientContext &context, TableFunctionBindInput &input,
                                    vector<LogicalType> &return_types, vector<Identifier> &names) {
 	D_ASSERT(return_types.empty());
@@ -108,16 +104,11 @@ unique_ptr<FunctionData> StatsBind(ClientContext &context, TableFunctionBindInpu
 }
 
 unique_ptr<GlobalTableFunctionState> StatsInit(ClientContext &context, TableFunctionInitInput &input) {
-	auto result = make_uniq<StatsData>();
-	result->samples = MetricsCallback::GetRegistry(context)->Collect();
-	return std::move(result);
+	return MakeRowsState(MetricsCallback::GetRegistry(context)->Collect());
 }
 
 void StatsFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk &output) {
-	auto &data = data_p.global_state->Cast<StatsData>();
-	idx_t count = 0;
-	while (data.offset < data.samples.size() && count < STANDARD_VECTOR_SIZE) {
-		auto &sample = data.samples[data.offset];
+	EmitRows<MetricSample>(data_p, [&](const MetricSample &sample) {
 		vector<Value> label_names;
 		vector<Value> label_values;
 		label_names.reserve(sample.labels.size());
@@ -131,9 +122,7 @@ void StatsFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk
 		output.data[2].Append(
 		    Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, std::move(label_names), std::move(label_values)));
 		output.data[3].Append(Value::DOUBLE(sample.value));
-		data.offset++;
-		count++;
-	}
+	});
 }
 
 //===--------------------------------------------------------------------===//
@@ -172,11 +161,6 @@ struct SummaryBindData : public TableFunctionData {
 	}
 };
 
-struct SummaryData : public GlobalTableFunctionState {
-	vector<RoleSummary> summaries;
-	idx_t offset = 0;
-};
-
 unique_ptr<FunctionData> SummaryBind(ClientContext &context, TableFunctionBindInput &input,
                                      vector<LogicalType> &return_types, vector<Identifier> &names) {
 	D_ASSERT(return_types.empty());
@@ -207,9 +191,7 @@ unique_ptr<FunctionData> SummaryBind(ClientContext &context, TableFunctionBindIn
 
 unique_ptr<GlobalTableFunctionState> SummaryInit(ClientContext &context, TableFunctionInitInput &input) {
 	auto window_seconds = input.bind_data->Cast<SummaryBindData>().window_seconds;
-	auto result = make_uniq<SummaryData>();
-	result->summaries = MetricsCallback::GetRegistry(context)->Summarize(window_seconds);
-	return std::move(result);
+	return MakeRowsState(MetricsCallback::GetRegistry(context)->Summarize(window_seconds));
 }
 
 //! `value` as a DOUBLE, or NULL when there is nothing to compute it from
@@ -218,38 +200,27 @@ Value DoubleOrNull(bool defined, double value) {
 }
 
 void SummaryFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk &output) {
-	auto &data = data_p.global_state->Cast<SummaryData>();
-	idx_t count = 0;
-	while (data.offset < data.summaries.size() && count < STANDARD_VECTOR_SIZE) {
-		auto &summary = data.summaries[data.offset];
+	EmitRows<RoleSummary>(data_p, [&](const RoleSummary &summary) {
 		auto &totals = summary.totals;
 		auto queries = static_cast<double>(totals.queries);
-		auto durations = totals.DurationCount();
+		auto durations = static_cast<double>(totals.DurationCount());
 
 		idx_t column = 0;
 		output.data[column++].Append(Value(MetricsRoleToString(summary.role)));
 		output.data[column++].Append(Value::DOUBLE(summary.seconds));
 		output.data[column++].Append(Value::DOUBLE(queries / summary.seconds));
-		output.data[column++].Append(DoubleOrNull(totals.queries > 0, static_cast<double>(totals.errors) / queries));
-		output.data[column++].Append(DoubleOrNull(durations > 0, static_cast<double>(totals.duration_ns) /
-		                                                             static_cast<double>(durations) / NANOS_PER_MILLI));
+		output.data[column++].Append(DoubleOrNull(queries > 0, static_cast<double>(totals.errors) / queries));
+		output.data[column++].Append(
+		    DoubleOrNull(durations > 0, static_cast<double>(totals.duration_ns) / durations / NANOS_PER_MILLI));
 		for (auto quantile : SUMMARY_QUANTILES) {
-			auto &quantile_column = output.data[column++];
-			if (durations > 0) {
-				quantile_column.Append(Value::DOUBLE(totals.QuantileNanos(quantile) / NANOS_PER_MILLI));
-			} else {
-				quantile_column.Append(Value(LogicalType::DOUBLE));
-			}
+			output.data[column++].Append(DoubleOrNull(durations > 0, totals.QuantileNanos(quantile) / NANOS_PER_MILLI));
 		}
 		output.data[column++].Append(Value::DOUBLE(static_cast<double>(totals.read_commits) / summary.seconds));
 		output.data[column++].Append(Value::DOUBLE(static_cast<double>(totals.write_commits) / summary.seconds));
 		output.data[column++].Append(Value::BIGINT(summary.active_queries));
 		output.data[column++].Append(Value::BIGINT(summary.open_connections));
 		D_ASSERT(column == output.ColumnCount());
-
-		data.offset++;
-		count++;
-	}
+	});
 }
 
 //===--------------------------------------------------------------------===//

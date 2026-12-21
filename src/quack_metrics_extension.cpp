@@ -5,6 +5,7 @@
 #include "metrics_functions.hpp"
 #include "query_metrics_state.hpp"
 #include "statement_class.hpp"
+#include "table_function_rows.hpp"
 
 #include "duckdb/common/error_data.hpp"
 #include "duckdb/common/exception.hpp"
@@ -47,11 +48,6 @@ struct DebugConnectionEntry {
 	bool is_quack_session;
 };
 
-struct DebugConnectionsData : public GlobalTableFunctionState {
-	vector<DebugConnectionEntry> entries;
-	idx_t offset = 0;
-};
-
 unique_ptr<FunctionData> DebugConnectionsBind(ClientContext &context, TableFunctionBindInput &input,
                                               vector<LogicalType> &return_types, vector<Identifier> &names) {
 	D_ASSERT(return_types.empty());
@@ -66,30 +62,21 @@ unique_ptr<FunctionData> DebugConnectionsBind(ClientContext &context, TableFunct
 }
 
 unique_ptr<GlobalTableFunctionState> DebugConnectionsInit(ClientContext &context, TableFunctionInitInput &input) {
-	auto result = make_uniq<DebugConnectionsData>();
-	for (auto &connection : ConnectionManager::Get(context).GetConnectionList()) {
-		DebugConnectionEntry entry;
-		entry.connection_id = connection->GetConnectionId();
-		entry.is_quack_session =
-		    connection->registered_state->Get<ClientContextState>(string(QUACK_SESSION_STATE_KEY)) != nullptr;
-		result->entries.push_back(entry);
+	auto connections = ConnectionManager::Get(context).GetConnectionList();
+	vector<DebugConnectionEntry> entries;
+	entries.reserve(connections.size());
+	for (auto &connection : connections) {
+		entries.push_back({connection->GetConnectionId(), connection->registered_state->Get<ClientContextState>(
+		                                                      string(QUACK_SESSION_STATE_KEY)) != nullptr});
 	}
-	return std::move(result);
+	return MakeRowsState(std::move(entries));
 }
 
 void DebugConnectionsFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk &output) {
-	auto &data = data_p.global_state->Cast<DebugConnectionsData>();
-	auto &connection_id = output.data[0];
-	auto &is_quack_session = output.data[1];
-
-	idx_t count = 0;
-	while (data.offset < data.entries.size() && count < STANDARD_VECTOR_SIZE) {
-		auto &entry = data.entries[data.offset];
-		connection_id.Append(Value::UBIGINT(entry.connection_id));
-		is_quack_session.Append(Value::BOOLEAN(entry.is_quack_session));
-		data.offset++;
-		count++;
-	}
+	EmitRows<DebugConnectionEntry>(data_p, [&](const DebugConnectionEntry &entry) {
+		output.data[0].Append(Value::UBIGINT(entry.connection_id));
+		output.data[1].Append(Value::BOOLEAN(entry.is_quack_session));
+	});
 }
 
 //===--------------------------------------------------------------------===//
