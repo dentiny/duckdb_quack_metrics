@@ -1,0 +1,207 @@
+# name: test/sql/query_metrics.test
+# description: connections that opt in record quack_queries_total, quack_query_duration_seconds and quack_active_queries
+# group: [sql]
+
+require quack_metrics
+
+# the nonzero quack_queries_total series of a role; a query that reads them is not counted in its own result
+statement ok
+CREATE MACRO queries(metric_role) AS TABLE
+SELECT labels['stmt_class'] AS stmt_class, labels['status'] AS status, value::BIGINT AS n
+FROM quack_metrics_stats()
+WHERE name = 'quack_queries_total' AND labels['role'] = metric_role AND value > 0
+ORDER BY ALL;
+
+statement ok
+CREATE MACRO metric(metric_name, metric_role) AS (
+	SELECT sum(value)::BIGINT FROM quack_metrics_stats() WHERE name = metric_name AND labels['role'] = metric_role
+);
+
+query II
+SELECT DISTINCT name, type FROM quack_metrics_stats() ORDER BY ALL;
+----
+quack_active_queries	gauge
+quack_queries_total	counter
+quack_query_duration_seconds_bucket	histogram
+quack_query_duration_seconds_count	histogram
+quack_query_duration_seconds_sum	histogram
+
+query I
+SELECT DISTINCT count(*) FROM quack_metrics_stats()
+WHERE name = 'quack_query_duration_seconds_bucket'
+GROUP BY labels['role'], labels['stmt_class'];
+----
+17
+
+# a connection is not tracked until it opts in
+statement ok
+SELECT 1;
+
+query III
+FROM queries('client');
+----
+
+# the call that opts in is not counted itself
+statement ok
+CALL quack_metrics_track_current_connection(role := 'client');
+
+query III
+FROM queries('client');
+----
+
+statement ok
+CREATE TABLE t (a INTEGER);
+
+statement ok
+INSERT INTO t VALUES (1), (2);
+
+statement ok
+UPDATE t SET a = a + 1;
+
+statement ok
+DELETE FROM t WHERE a = 3;
+
+# binder errors are counted
+statement error
+SELECT * FROM missing_table;
+----
+<REGEX>:.*Catalog Error.*missing_table.*
+
+# execution errors are counted
+statement error
+INSERT INTO t VALUES ('x');
+----
+<REGEX>:.*Conversion Error.*
+
+# parser errors are raised before QueryBegin and are not counted
+statement error
+SELEC 1;
+----
+<REGEX>:.*Parser Error.*
+
+query III
+FROM queries('client');
+----
+ddl	ok	1
+delete	ok	1
+insert	error	1
+insert	ok	1
+select	error	1
+select	ok	1
+update	ok	1
+
+# every statement of a multi-statement query is counted on its own; the reset is counted after it ran
+statement ok
+CALL quack_metrics_reset();
+
+statement ok
+BEGIN; INSERT INTO t VALUES (10); COMMIT;
+
+statement ok
+PREPARE p AS SELECT a FROM t WHERE a = $1;
+
+statement ok
+EXECUTE p(10);
+
+statement ok
+DEALLOCATE p;
+
+query III
+FROM queries('client');
+----
+deallocate	ok	1
+execute	ok	1
+insert	ok	1
+other	ok	1
+prepare	ok	1
+transaction	ok	2
+
+# every histogram agrees with its counters: _count and the +Inf bucket equal quack_queries_total over both statuses,
+# and _sum is positive once a query was recorded
+query II
+WITH stats AS (FROM quack_metrics_stats()),
+totals AS (
+	SELECT labels['role'] AS metric_role, labels['stmt_class'] AS stmt_class, sum(value) AS n
+	FROM stats
+	WHERE name = 'quack_queries_total'
+	GROUP BY ALL
+),
+histograms AS (
+	SELECT labels['role'] AS metric_role, labels['stmt_class'] AS stmt_class,
+		max(value) FILTER (WHERE name = 'quack_query_duration_seconds_count') AS n,
+		max(value) FILTER (WHERE name = 'quack_query_duration_seconds_sum') AS seconds,
+		max(value) FILTER (WHERE labels['le'] = '+Inf') AS infinity_bucket
+	FROM stats
+	WHERE starts_with(name, 'quack_query_duration_seconds_')
+	GROUP BY ALL
+)
+SELECT count(*), count(*) FILTER (
+	WHERE totals.n <> histograms.n OR infinity_bucket <> histograms.n OR (histograms.n > 0) <> (seconds > 0)
+)
+FROM totals JOIN histograms USING (metric_role, stmt_class);
+----
+22	0
+
+# buckets are cumulative
+query I
+SELECT count(*) FROM (
+	SELECT value < lag(value) OVER (
+		PARTITION BY labels['role'], labels['stmt_class']
+		ORDER BY CASE WHEN labels['le'] = '+Inf' THEN 'inf'::DOUBLE ELSE labels['le']::DOUBLE END
+	) AS decreasing
+	FROM quack_metrics_stats()
+	WHERE name = 'quack_query_duration_seconds_bucket'
+)
+WHERE decreasing;
+----
+0
+
+# the only active query is the one reading the gauge
+query II
+SELECT metric('quack_active_queries', 'client'), metric('quack_active_queries', 'server');
+----
+1	0
+
+# reset zeroes counters and histograms, but not gauges
+statement ok
+CALL quack_metrics_reset();
+
+query III
+SELECT
+	metric('quack_queries_total', 'client'),
+	metric('quack_query_duration_seconds_count', 'client'),
+	metric('quack_active_queries', 'client');
+----
+1	1	1
+
+# other connections are tracked on their own, under the role they opt in with
+statement ok con2
+SELECT 1;
+
+query III
+FROM queries('server');
+----
+
+query I con2
+CALL quack_metrics_track_current_connection(role := 'server');
+----
+server
+
+statement ok con2
+SELECT 1;
+
+query III
+FROM queries('server');
+----
+select	ok	1
+
+# role defaults to client and must be server or client
+query I con3
+CALL quack_metrics_track_current_connection();
+----
+client
+
+statement error
+CALL quack_metrics_track_current_connection(role := 'proxy');
+----
+<REGEX>:.*Invalid Input Error.*role must be 'server' or 'client'.*

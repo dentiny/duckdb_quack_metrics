@@ -21,6 +21,8 @@ enum class StatementClass : uint8_t {
 	OTHER
 };
 
+constexpr idx_t STATEMENT_CLASS_COUNT = static_cast<idx_t>(StatementClass::OTHER) + 1;
+
 //! Classifies `sql` by its first keyword, after leading whitespace, comments and opening parentheses. Runs on every
 //! query, so it must not allocate.
 StatementClass ClassifyStatement(const char *sql, idx_t size);

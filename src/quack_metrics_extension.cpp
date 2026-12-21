@@ -1,6 +1,8 @@
 #define DUCKDB_EXTENSION_MAIN
 
 #include "quack_metrics_extension.hpp"
+#include "metrics_functions.hpp"
+#include "metrics_registry.hpp"
 #include "statement_class.hpp"
 
 #include "duckdb/common/error_data.hpp"
@@ -101,7 +103,9 @@ void ClassifyFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 
 void LoadInternal(ExtensionLoader &loader) {
 	LoadQuack(loader.GetDatabaseInstance());
+	MetricsRegistry::Register(loader.GetDatabaseInstance());
 
+	RegisterMetricsFunctions(loader);
 	loader.RegisterFunction(TableFunction("quack_metrics_debug_connections", {}, DebugConnectionsFunction,
 	                                      DebugConnectionsBind, DebugConnectionsInit));
 	loader.RegisterFunction(

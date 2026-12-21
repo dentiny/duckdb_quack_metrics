@@ -14,7 +14,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include_directories(src/include)
 
-set(EXTENSION_SOURCES src/quack_metrics_extension.cpp src/statement_class.cpp src/sql_util.cpp)
+set(EXTENSION_SOURCES
+    src/quack_metrics_extension.cpp
+    src/metrics_functions.cpp
+    src/metrics_registry.cpp
+    src/query_metrics_state.cpp
+    src/sql_util.cpp
+    src/statement_class.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
