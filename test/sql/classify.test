@@ -1,0 +1,98 @@
+# name: test/sql/classify.test
+# description: quack_metrics_classify maps a statement to its stmt_class by its first keyword
+# group: [sql]
+
+require quack_metrics
+
+# every row whose classification differs from the expected one
+query III
+SELECT sql, expected, quack_metrics_classify(sql) AS actual
+FROM (VALUES
+	-- select
+	('SELECT 1', 'select'),
+	('WITH x AS (SELECT 1) SELECT * FROM x', 'select'),
+	('FROM t', 'select'),
+	('VALUES (1), (2)', 'select'),
+	('TABLE t', 'select'),
+	('SUMMARIZE t', 'select'),
+	('DESCRIBE t', 'select'),
+	('SHOW TABLES', 'select'),
+	('PIVOT t ON a USING sum(b)', 'select'),
+	('UNPIVOT t ON a INTO NAME k VALUE v', 'select'),
+	-- insert, update, delete
+	('INSERT INTO t VALUES (1)', 'insert'),
+	('UPDATE t SET a = 1', 'update'),
+	('DELETE FROM t', 'delete'),
+	('TRUNCATE t', 'delete'),
+	-- ddl
+	('CREATE TABLE t (a INTEGER)', 'ddl'),
+	('DROP TABLE t', 'ddl'),
+	('ALTER TABLE t ADD COLUMN b INTEGER', 'ddl'),
+	-- transaction
+	('BEGIN', 'transaction'),
+	('BEGIN TRANSACTION', 'transaction'),
+	('START TRANSACTION', 'transaction'),
+	('COMMIT', 'transaction'),
+	('END', 'transaction'),
+	('ROLLBACK', 'transaction'),
+	('ABORT', 'transaction'),
+	-- prepared statements
+	('PREPARE p AS SELECT $1', 'prepare'),
+	('EXECUTE p(1)', 'execute'),
+	('DEALLOCATE p', 'deallocate'),
+	('DEALLOCATE PREPARE p', 'deallocate'),
+	-- copy
+	('COPY t TO ''t.csv''', 'copy'),
+	('EXPORT DATABASE ''dir''', 'copy'),
+	('IMPORT DATABASE ''dir''', 'copy'),
+	-- other
+	('SET threads = 1', 'other'),
+	('PRAGMA version', 'other'),
+	('CALL quack_serve()', 'other'),
+	('ATTACH ''x.db''', 'other'),
+	('CHECKPOINT', 'other'),
+	('EXPLAIN SELECT 1', 'other'),
+	('MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN DELETE', 'other'),
+	-- case
+	('select 1', 'select'),
+	('sElEcT 1', 'select'),
+	('Commit', 'transaction'),
+	-- a keyword only counts as a whole word
+	('SELECTED', 'other'),
+	('SELECT1', 'other'),
+	('SELECT_1', 'other'),
+	('ENDING', 'other'),
+	('SELECT(1)', 'select'),
+	('select*from t', 'select'),
+	('SELECT/* c */1', 'select'),
+	-- leading whitespace, parentheses and comments
+	('   SELECT 1', 'select'),
+	(chr(9) || chr(10) || chr(13) || 'INSERT INTO t VALUES (1)', 'insert'),
+	('(SELECT 1) UNION (SELECT 2)', 'select'),
+	('((FROM t))', 'select'),
+	('-- comment' || chr(10) || 'SELECT 1', 'select'),
+	('--' || chr(10) || '-- two' || chr(10) || '  DELETE FROM t', 'delete'),
+	('/* comment */ UPDATE t SET a = 1', 'update'),
+	('/**/COMMIT', 'transaction'),
+	('/* outer /* nested */ still a comment */ DROP TABLE t', 'ddl'),
+	('/* c */ -- c' || chr(10) || ' /* c */ (BEGIN)', 'transaction'),
+	-- nothing to classify
+	('', 'other'),
+	('   ', 'other'),
+	('-- only a comment', 'other'),
+	('/* unterminated', 'other'),
+	('/* nested /* unterminated */ SELECT 1', 'other'),
+	(';', 'other'),
+	('1', 'other'),
+	('"SELECT"', 'other'),
+	-- only the first statement counts
+	('COMMIT; SELECT 1', 'transaction'),
+	('SELECT 1; INSERT INTO t VALUES (1)', 'select')
+) t(sql, expected)
+WHERE actual IS DISTINCT FROM expected;
+----
+
+query I
+SELECT quack_metrics_classify(NULL);
+----
+NULL
