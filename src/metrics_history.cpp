@@ -1,7 +1,5 @@
 #include "metrics_history.hpp"
 
-#include "duckdb/common/assert.hpp"
-
 namespace duckdb {
 
 namespace {
@@ -35,9 +33,7 @@ uint64_t RoleTotals::DurationCount() const {
 }
 
 double RoleTotals::QuantileNanos(double quantile) const {
-	auto count = DurationCount();
-	D_ASSERT(count > 0);
-	auto rank = quantile * static_cast<double>(count);
+	auto rank = quantile * static_cast<double>(DurationCount());
 	uint64_t below = 0;
 	for (idx_t bucket = 0; bucket < LatencyHistogram::BUCKET_COUNT - 1; bucket++) {
 		auto in_bucket = buckets[bucket];

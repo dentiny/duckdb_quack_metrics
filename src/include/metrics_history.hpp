@@ -27,7 +27,8 @@ struct RoleTotals {
 	//! Number of durations in the buckets
 	uint64_t DurationCount() const;
 	//! Estimated `quantile` of the durations, interpolated linearly within its bucket like Prometheus'
-	//! histogram_quantile. Durations past the last finite bound are reported as that bound. Requires durations.
+	//! histogram_quantile. Durations past the last finite bound are reported as that bound. Meaningless without
+	//! durations.
 	double QuantileNanos(double quantile) const;
 };
 
