@@ -164,6 +164,41 @@ Two more functions exist for tests and are not a stable interface:
   by `quack_serve`.
 - `quack_metrics_classify(sql)` returns the `stmt_class` of a statement.
 
+## How it works
+
+`LOAD quack_metrics` loads quack from the extension directory (it never installs it) and registers an extension
+callback that owns the metrics registry of the database. Every connection opened afterwards gets a client context
+state that DuckDB calls at the start and end of each statement and transaction:
+
+- At its first statement or transaction, the state checks whether quack registered a session on the connection; if so
+  it is tracked as `role=server`. Any other connection is tracked only once it calls
+  `quack_metrics_track_current_connection`.
+- At the start of a statement it reads `stmt_class` from the first keyword of the SQL text, without parsing or
+  allocating, and takes the time. At the end it records the duration and whether the statement failed.
+- At the end of a transaction it records whether it committed and whether it wrote to an attached database.
+
+The registry holds one slot per combination of label values in fixed arrays, so a statement costs two clock reads
+and a few relaxed atomic increments, with no lock and no allocation. Nothing runs in the background: the functions
+read the registry when they are called.
+
+`quack_metrics_summary` needs the totals as they were a while ago. The first statement to finish in each new second
+copies the current totals into a ring of per-second snapshots, which takes a lock once per second; every other
+statement only compares the second it finished in with the last one. The summary subtracts the snapshot at the
+start of the window from the current totals.
+
+| Source | Contents |
+| --- | --- |
+| `quack_metrics_extension.cpp` | Entry point: loads quack, registers the callback and the functions, test-only functions |
+| `metrics_callback` | Owns the registry and attaches the per-connection state |
+| `query_metrics_state` | The per-connection state and its statement and transaction hooks |
+| `statement_class`, `sql_util` | `stmt_class` from the first keyword of a statement |
+| `metrics_labels` | The `role`, `status`, `result` and `kind` label values |
+| `metrics_registry` | The counters, gauges and histograms; `quack_metrics_stats` rows and summaries |
+| `latency_histogram` | Fixed-bucket duration histogram |
+| `metrics_history` | Per-second snapshots of the totals, for the summary |
+| `prometheus_format` | Prometheus text exposition |
+| `metrics_functions` | The SQL functions |
+
 ## Building
 
 ```sh
