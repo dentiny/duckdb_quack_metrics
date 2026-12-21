@@ -50,6 +50,8 @@ struct TrackConnectionData : public TableFunctionData {
 
 unique_ptr<FunctionData> TrackConnectionBind(ClientContext &context, TableFunctionBindInput &input,
                                              vector<LogicalType> &return_types, vector<Identifier> &names) {
+	D_ASSERT(return_types.empty());
+	D_ASSERT(names.empty());
 	auto &role = input.named_parameters["role"];
 	if (role.IsNull()) {
 		throw InvalidInputException("quack_metrics_track_current_connection: role must not be NULL");
@@ -80,6 +82,8 @@ struct StatsData : public GlobalTableFunctionState {
 
 unique_ptr<FunctionData> StatsBind(ClientContext &context, TableFunctionBindInput &input,
                                    vector<LogicalType> &return_types, vector<Identifier> &names) {
+	D_ASSERT(return_types.empty());
+	D_ASSERT(names.empty());
 	names.emplace_back("name");
 	return_types.emplace_back(LogicalType::VARCHAR);
 
@@ -127,6 +131,8 @@ void StatsFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk
 //===--------------------------------------------------------------------===//
 unique_ptr<FunctionData> ResetBind(ClientContext &context, TableFunctionBindInput &input,
                                    vector<LogicalType> &return_types, vector<Identifier> &names) {
+	D_ASSERT(return_types.empty());
+	D_ASSERT(names.empty());
 	names.emplace_back("success");
 	return_types.emplace_back(LogicalType::BOOLEAN);
 	return nullptr;

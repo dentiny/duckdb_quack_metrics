@@ -55,6 +55,8 @@ struct DebugConnectionsData : public GlobalTableFunctionState {
 
 unique_ptr<FunctionData> DebugConnectionsBind(ClientContext &context, TableFunctionBindInput &input,
                                               vector<LogicalType> &return_types, vector<Identifier> &names) {
+	D_ASSERT(return_types.empty());
+	D_ASSERT(names.empty());
 	names.emplace_back("connection_id");
 	return_types.emplace_back(LogicalType::UBIGINT);
 

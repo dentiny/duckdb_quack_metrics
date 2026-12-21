@@ -70,8 +70,12 @@ public:
 	static shared_ptr<MetricsRegistry> Get(ClientContext &context);
 
 private:
+	//! quack_queries_total, one counter per (role, stmt_class, status), at
+	//! (role * STATEMENT_CLASS_COUNT + stmt_class) * QUERY_STATUS_COUNT + status
 	array<atomic<uint64_t>, METRICS_ROLE_COUNT * STATEMENT_CLASS_COUNT * QUERY_STATUS_COUNT> queries_total {};
+	//! quack_query_duration_seconds, one histogram per (role, stmt_class), at role * STATEMENT_CLASS_COUNT + stmt_class
 	array<LatencyHistogram, METRICS_ROLE_COUNT * STATEMENT_CLASS_COUNT> query_durations;
+	//! quack_active_queries, one gauge per role: the queries between their QueryBegin and QueryEnd
 	array<atomic<int64_t>, METRICS_ROLE_COUNT> active_queries {};
 };
 
