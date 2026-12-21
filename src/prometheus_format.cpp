@@ -1,20 +1,19 @@
 #include "prometheus_format.hpp"
 
 #include "duckdb/common/exception.hpp"
-#include "duckdb/common/string_util.hpp"
 #include "duckdb/common/types/value.hpp"
 #include "duckdb/common/unordered_map.hpp"
 
 #include <cmath>
-#include <cstring>
+#include <string_view>
 
 namespace duckdb {
 
 namespace {
 
 struct MetricHelp {
-	const char *name;
-	const char *help;
+	std::string_view name;
+	std::string_view help;
 };
 
 //! The `# HELP` text of every metric MetricsRegistry::Collect emits
@@ -27,7 +26,7 @@ constexpr MetricHelp METRIC_HELP[] = {
 };
 
 //! The series of a histogram are named after it with one of these suffixes
-constexpr const char *HISTOGRAM_SUFFIXES[] = {"_bucket", "_sum", "_count"};
+constexpr std::string_view HISTOGRAM_SUFFIXES[] = {"_bucket", "_sum", "_count"};
 
 //! Doubles represent every integer up to this magnitude exactly
 constexpr double MAX_EXACT_INTEGER = 9007199254740992.0;
@@ -36,15 +35,16 @@ string MetricName(const MetricSample &sample) {
 	if (sample.type != "histogram") {
 		return sample.name;
 	}
+	std::string_view name = sample.name;
 	for (auto suffix : HISTOGRAM_SUFFIXES) {
-		if (StringUtil::EndsWith(sample.name, suffix)) {
-			return sample.name.substr(0, sample.name.size() - strlen(suffix));
+		if (name.size() > suffix.size() && name.substr(name.size() - suffix.size()) == suffix) {
+			return string(name.substr(0, name.size() - suffix.size()));
 		}
 	}
 	throw InternalException("histogram series %s has no _bucket, _sum or _count suffix", sample.name);
 }
 
-const char *MetricHelpText(const string &name) {
+std::string_view MetricHelpText(const string &name) {
 	for (auto &metric : METRIC_HELP) {
 		if (name == metric.name) {
 			return metric.help;
@@ -119,8 +119,9 @@ string RenderPrometheusText(const vector<MetricSample> &samples) {
 	string out;
 	for (auto &name : names) {
 		auto &indexes = series[name];
-		out += "# HELP " + name + " " + MetricHelpText(name) + "\n";
-		out += "# TYPE " + name + " " + samples[indexes[0]].type + "\n";
+		out += "# HELP " + name + " ";
+		out += MetricHelpText(name);
+		out += "\n# TYPE " + name + " " + samples[indexes[0]].type + "\n";
 		for (auto index : indexes) {
 			AppendSeries(out, samples[index]);
 		}

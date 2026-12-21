@@ -11,12 +11,12 @@ namespace duckdb {
 
 // Both run with the ConnectionManager lock held, so they must not reach for other connections.
 void MetricsCallback::OnConnectionOpened(ClientContext &context) {
-	context.registered_state->Insert(QueryMetricsState::KEY,
+	context.registered_state->Insert(string(QueryMetricsState::KEY),
 	                                 make_shared_ptr<QueryMetricsState>(registry, /*detect_quack_session=*/true));
 }
 
 void MetricsCallback::OnConnectionClosed(ClientContext &context) {
-	auto state = context.registered_state->Get<QueryMetricsState>(QueryMetricsState::KEY);
+	auto state = context.registered_state->Get<QueryMetricsState>(string(QueryMetricsState::KEY));
 	// runs in ~Connection, so a missing state cannot throw
 	D_ASSERT(state);
 	if (state) {
@@ -31,7 +31,8 @@ void MetricsCallback::Register(DatabaseInstance &db) {
 	// The connections already open, like the one loading quack_metrics, are only tracked once they opt in.
 	for (auto &context : ConnectionManager::Get(db).GetConnectionList()) {
 		context->registered_state->Insert(
-		    QueryMetricsState::KEY, make_shared_ptr<QueryMetricsState>(callback->registry, /*detect_quack_session=*/false));
+		    string(QueryMetricsState::KEY),
+		    make_shared_ptr<QueryMetricsState>(callback->registry, /*detect_quack_session=*/false));
 	}
 }
 

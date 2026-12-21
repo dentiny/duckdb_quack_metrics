@@ -10,7 +10,7 @@ namespace {
 
 struct KeywordClass {
 	//! Upper case
-	const char *keyword;
+	std::string_view keyword;
 	StatementClass statement_class;
 };
 
@@ -48,21 +48,22 @@ constexpr KeywordClass KEYWORD_CLASSES[] = {
 
 } // namespace
 
-StatementClass ClassifyStatement(const char *sql, idx_t size) {
-	auto start = SqlUtil::SkipToFirstKeyword(sql, size);
-	auto end = SqlUtil::WordEnd(sql, size, start);
+StatementClass ClassifyStatement(std::string_view sql) {
+	auto start = SqlUtil::SkipToFirstKeyword(sql);
+	auto end = SqlUtil::WordEnd(sql, start);
 	if (end == start) {
 		return StatementClass::OTHER;
 	}
+	auto word = sql.substr(start, end - start);
 	for (auto &entry : KEYWORD_CLASSES) {
-		if (SqlUtil::IsKeyword(sql + start, end - start, entry.keyword)) {
+		if (SqlUtil::IsKeyword(word, entry.keyword)) {
 			return entry.statement_class;
 		}
 	}
 	return StatementClass::OTHER;
 }
 
-const char *StatementClassToString(StatementClass statement_class) {
+std::string_view StatementClassToString(StatementClass statement_class) {
 	switch (statement_class) {
 	case StatementClass::SELECT:
 		return "select";

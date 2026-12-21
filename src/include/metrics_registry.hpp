@@ -10,6 +10,7 @@
 #include "duckdb/common/vector.hpp"
 
 #include <cstdint>
+#include <string_view>
 
 namespace duckdb {
 
@@ -23,7 +24,7 @@ enum class MetricsRole : uint8_t {
 
 constexpr idx_t METRICS_ROLE_COUNT = static_cast<idx_t>(MetricsRole::COUNT);
 
-const char *MetricsRoleToString(MetricsRole role);
+std::string_view MetricsRoleToString(MetricsRole role);
 //! Parses a `role` argument, case-insensitively. Throws InvalidInputException for anything but server or client.
 MetricsRole MetricsRoleFromString(const string &role);
 
@@ -37,7 +38,7 @@ enum class QueryStatus : uint8_t {
 
 constexpr idx_t QUERY_STATUS_COUNT = static_cast<idx_t>(QueryStatus::COUNT);
 
-const char *QueryStatusToString(QueryStatus status);
+std::string_view QueryStatusToString(QueryStatus status);
 
 //! How a transaction ended. The values of the `result` metric label.
 enum class TransactionResult : uint8_t {
@@ -49,7 +50,7 @@ enum class TransactionResult : uint8_t {
 
 constexpr idx_t TRANSACTION_RESULT_COUNT = static_cast<idx_t>(TransactionResult::COUNT);
 
-const char *TransactionResultToString(TransactionResult result);
+std::string_view TransactionResultToString(TransactionResult result);
 
 //! Whether a transaction wrote to an attached database. The values of the `kind` metric label. Writes to temporary
 //! objects only are private to the connection and count as read.
@@ -62,7 +63,7 @@ enum class TransactionKind : uint8_t {
 
 constexpr idx_t TRANSACTION_KIND_COUNT = static_cast<idx_t>(TransactionKind::COUNT);
 
-const char *TransactionKindToString(TransactionKind kind);
+std::string_view TransactionKindToString(TransactionKind kind);
 
 //! One sample of a metric, as in the Prometheus text format: a histogram is flattened into its `_bucket` (cumulative,
 //! with an `le` label), `_sum` and `_count` series.
