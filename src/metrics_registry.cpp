@@ -2,8 +2,6 @@
 
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/string_util.hpp"
-#include "duckdb/main/config.hpp"
-#include "duckdb/planner/extension_callback.hpp"
 
 namespace duckdb {
 
@@ -24,11 +22,6 @@ idx_t TransactionsTotalIndex(MetricsRole role, TransactionResult result, Transac
 	           TRANSACTION_KIND_COUNT +
 	       static_cast<idx_t>(kind);
 }
-
-class MetricsCallback : public ExtensionCallback {
-public:
-	shared_ptr<MetricsRegistry> registry = make_shared_ptr<MetricsRegistry>();
-};
 
 } // namespace
 
@@ -106,6 +99,14 @@ void MetricsRegistry::TransactionFinished(MetricsRole role, TransactionResult re
 	transactions_total[TransactionsTotalIndex(role, result, kind)].fetch_add(1, std::memory_order_relaxed);
 }
 
+void MetricsRegistry::ConnectionOpened(MetricsRole role) {
+	open_connections[static_cast<idx_t>(role)].fetch_add(1, std::memory_order_relaxed);
+}
+
+void MetricsRegistry::ConnectionClosed(MetricsRole role) {
+	open_connections[static_cast<idx_t>(role)].fetch_sub(1, std::memory_order_relaxed);
+}
+
 void MetricsRegistry::Reset() {
 	for (auto &counter : queries_total) {
 		counter.store(0, std::memory_order_relaxed);
@@ -120,10 +121,10 @@ void MetricsRegistry::Reset() {
 
 vector<MetricSample> MetricsRegistry::Collect() const {
 	vector<MetricSample> samples;
-	// per role: per stmt_class one counter per status plus the histogram's buckets, _sum and _count; then the gauge
-	// and one counter per transaction result and kind
+	// per role: per stmt_class one counter per status plus the histogram's buckets, _sum and _count; then the two
+	// gauges and one counter per transaction result and kind
 	samples.reserve(METRICS_ROLE_COUNT *
-	                (STATEMENT_CLASS_COUNT * (QUERY_STATUS_COUNT + LatencyHistogram::BUCKET_COUNT + 2) + 1 +
+	                (STATEMENT_CLASS_COUNT * (QUERY_STATUS_COUNT + LatencyHistogram::BUCKET_COUNT + 2) + 2 +
 	                 TRANSACTION_RESULT_COUNT * TRANSACTION_KIND_COUNT));
 	for (idx_t r = 0; r < METRICS_ROLE_COUNT; r++) {
 		auto role = static_cast<MetricsRole>(r);
@@ -165,6 +166,10 @@ vector<MetricSample> MetricsRegistry::Collect() const {
 		                   "gauge",
 		                   {{"role", role_label}},
 		                   static_cast<double>(active_queries[r].load(std::memory_order_relaxed))});
+		samples.push_back({"quack_open_connections",
+		                   "gauge",
+		                   {{"role", role_label}},
+		                   static_cast<double>(open_connections[r].load(std::memory_order_relaxed))});
 		for (idx_t t = 0; t < TRANSACTION_RESULT_COUNT; t++) {
 			auto result = static_cast<TransactionResult>(t);
 			for (idx_t k = 0; k < TRANSACTION_KIND_COUNT; k++) {
@@ -180,20 +185,6 @@ vector<MetricSample> MetricsRegistry::Collect() const {
 		}
 	}
 	return samples;
-}
-
-void MetricsRegistry::Register(DatabaseInstance &db) {
-	ExtensionCallback::Register(DBConfig::GetConfig(db), make_shared_ptr<MetricsCallback>());
-}
-
-shared_ptr<MetricsRegistry> MetricsRegistry::Get(ClientContext &context) {
-	for (auto &callback : ExtensionCallback::Iterate(context)) {
-		auto metrics_callback = dynamic_cast<MetricsCallback *>(callback.get());
-		if (metrics_callback) {
-			return metrics_callback->registry;
-		}
-	}
-	throw InternalException("quack_metrics is loaded but its metrics registry is not registered");
 }
 
 } // namespace duckdb

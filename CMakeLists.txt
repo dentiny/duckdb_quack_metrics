@@ -17,6 +17,7 @@ include_directories(src/include)
 set(EXTENSION_SOURCES
     src/quack_metrics_extension.cpp
     src/latency_histogram.cpp
+    src/metrics_callback.cpp
     src/metrics_functions.cpp
     src/metrics_registry.cpp
     src/query_metrics_state.cpp

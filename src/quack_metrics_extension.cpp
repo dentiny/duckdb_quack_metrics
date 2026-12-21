@@ -1,8 +1,9 @@
 #define DUCKDB_EXTENSION_MAIN
 
 #include "quack_metrics_extension.hpp"
+#include "metrics_callback.hpp"
 #include "metrics_functions.hpp"
-#include "metrics_registry.hpp"
+#include "query_metrics_state.hpp"
 #include "statement_class.hpp"
 
 #include "duckdb/common/error_data.hpp"
@@ -24,8 +25,6 @@ namespace duckdb {
 namespace {
 
 constexpr const char *QUACK_EXTENSION_NAME = "quack";
-//! Key of the QuackSessionState that quack registers on the context of every server-side session it opens
-constexpr const char *QUACK_SESSION_STATE_KEY = "quack_session";
 
 //! Loads quack from the extension directory (or the copy linked into this binary). Never installs: the objserver
 //! image has a read-only root filesystem and no network access to an extension repository at runtime.
@@ -105,7 +104,7 @@ void ClassifyFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 
 void LoadInternal(ExtensionLoader &loader) {
 	LoadQuack(loader.GetDatabaseInstance());
-	MetricsRegistry::Register(loader.GetDatabaseInstance());
+	MetricsCallback::Register(loader.GetDatabaseInstance());
 
 	RegisterMetricsFunctions(loader);
 	loader.RegisterFunction(TableFunction("quack_metrics_debug_connections", {}, DebugConnectionsFunction,
