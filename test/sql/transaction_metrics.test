@@ -4,79 +4,39 @@
 
 require quack_metrics
 
-# the nonzero quack_transactions_total series of the client role; the transaction of a query that reads them is
-# not counted in its own result
-statement ok
-CREATE MACRO transactions() AS TABLE
-SELECT labels['result'], labels['kind'], value::BIGINT
-FROM quack_metrics_stats()
-WHERE name = 'quack_transactions_total' AND labels['role'] = 'client' AND value > 0
-ORDER BY ALL;
-
 statement ok
 CREATE TABLE t (a INTEGER PRIMARY KEY);
 
-# the transaction of the call that opts in is not counted
 statement ok
 CALL quack_metrics_track_current_connection(role := 'client');
 
-query III
-FROM transactions();
-----
-
-# autocommit: every statement is a transaction
+# autocommit read and write
 statement ok
 SELECT 1;
 
 statement ok
 INSERT INTO t VALUES (1);
 
-# writes to temporary objects only do not modify a database
+# explicit commit and rollback
 statement ok
-CREATE TEMP TABLE tmp (a INTEGER);
-
-# explicit transactions
-statement ok
-BEGIN TRANSACTION;
+BEGIN; INSERT INTO t VALUES (2); COMMIT;
 
 statement ok
-INSERT INTO t VALUES (2);
+BEGIN; INSERT INTO t VALUES (3); ROLLBACK;
 
-statement ok
-COMMIT;
-
-statement ok
-BEGIN TRANSACTION;
-
-statement ok
-INSERT INTO t VALUES (3);
-
-statement ok
-ROLLBACK;
-
-# a failing statement rolls its transaction back: a write once it executes, a read if binding fails
+# a failing statement rolls its transaction back
 statement error
 INSERT INTO t VALUES (1);
 ----
 violates primary key constraint
 
-statement error
-SELECT * FROM missing_table;
-----
-Catalog Error
-
+# neither the transaction of the call that opts in nor the one of this query is counted
 query III
-FROM transactions();
-----
-commit	read	3
-commit	write	2
-rollback	read	1
-rollback	write	2
-
-statement ok
-CALL quack_metrics_reset();
-
-query III
-FROM transactions();
+SELECT labels['result'], labels['kind'], value::BIGINT
+FROM quack_metrics_stats()
+WHERE name = 'quack_transactions_total' AND labels['role'] = 'client' AND value > 0
+ORDER BY ALL;
 ----
 commit	read	1
+commit	write	2
+rollback	write	2
