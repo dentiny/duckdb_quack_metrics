@@ -1,6 +1,7 @@
 #include "prometheus_format.hpp"
 
 #include "duckdb/common/exception.hpp"
+#include "duckdb/common/string_util.hpp"
 #include "duckdb/common/types/value.hpp"
 #include "duckdb/common/unordered_map.hpp"
 
@@ -53,51 +54,31 @@ std::string_view MetricHelpText(const string &name) {
 	throw InternalException("metric %s has no help text", name);
 }
 
-void AppendLabelValue(string &out, const string &value) {
-	for (auto c : value) {
-		switch (c) {
-		case '\\':
-			out += "\\\\";
-			break;
-		case '"':
-			out += "\\\"";
-			break;
-		case '\n':
-			out += "\\n";
-			break;
-		default:
-			out += c;
-		}
-	}
+string EscapeLabelValue(const string &value) {
+	// backslashes first, so that the ones added for quotes and newlines are not escaped again
+	auto result = StringUtil::Replace(value, "\\", "\\\\");
+	result = StringUtil::Replace(result, "\"", "\\\"");
+	return StringUtil::Replace(result, "\n", "\\n");
 }
 
 //! Whole numbers are written without a fraction, so a counter reads `3` rather than `3.0`
-void AppendValue(string &out, double value) {
+string FormatValue(double value) {
 	if (std::trunc(value) == value && std::fabs(value) <= MAX_EXACT_INTEGER) {
-		out += std::to_string(static_cast<int64_t>(value));
-	} else {
-		out += Value::DOUBLE(value).ToString();
+		return std::to_string(static_cast<int64_t>(value));
 	}
+	return Value::DOUBLE(value).ToString();
 }
 
-void AppendSeries(string &out, const MetricSample &sample) {
-	out += sample.name;
+//! One series line, e.g. `quack_active_queries{role="server"} 0`
+string FormatSeries(const MetricSample &sample) {
+	string labels;
 	if (!sample.labels.empty()) {
-		out += '{';
-		for (idx_t i = 0; i < sample.labels.size(); i++) {
-			if (i > 0) {
-				out += ',';
-			}
-			out += sample.labels[i].first;
-			out += "=\"";
-			AppendLabelValue(out, sample.labels[i].second);
-			out += '"';
-		}
-		out += '}';
+		auto label_list = StringUtil::Join(sample.labels, ",", [](const pair<string, string> &label) {
+			return StringUtil::Format("%s=\"%s\"", label.first, EscapeLabelValue(label.second));
+		});
+		labels = StringUtil::Format("{%s}", label_list);
 	}
-	out += ' ';
-	AppendValue(out, sample.value);
-	out += '\n';
+	return StringUtil::Format("%s%s %s\n", sample.name, labels, FormatValue(sample.value));
 }
 
 } // namespace
@@ -119,11 +100,10 @@ string RenderPrometheusText(const vector<MetricSample> &samples) {
 	string out;
 	for (auto &name : names) {
 		auto &indexes = series[name];
-		out += "# HELP " + name + " ";
-		out += MetricHelpText(name);
-		out += "\n# TYPE " + name + " " + samples[indexes[0]].type + "\n";
+		out += StringUtil::Format("# HELP %s %s\n", name, string(MetricHelpText(name)));
+		out += StringUtil::Format("# TYPE %s %s\n", name, samples[indexes[0]].type);
 		for (auto index : indexes) {
-			AppendSeries(out, samples[index]);
+			out += FormatSeries(samples[index]);
 		}
 	}
 	return out;
