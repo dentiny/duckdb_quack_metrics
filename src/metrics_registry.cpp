@@ -49,6 +49,8 @@ const char *MetricsRoleToString(MetricsRole role) {
 		return "server";
 	case MetricsRole::CLIENT:
 		return "client";
+	case MetricsRole::COUNT:
+		break;
 	}
 	throw InternalException("Unknown MetricsRole %d", static_cast<int>(role));
 }
@@ -70,6 +72,8 @@ const char *QueryStatusToString(QueryStatus status) {
 		return "ok";
 	case QueryStatus::ERROR:
 		return "error";
+	case QueryStatus::COUNT:
+		break;
 	}
 	throw InternalException("Unknown QueryStatus %d", static_cast<int>(status));
 }

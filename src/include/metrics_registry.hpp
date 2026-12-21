@@ -17,18 +17,28 @@ class ClientContext;
 class DatabaseInstance;
 
 //! The side of quack a tracked connection is on. The values of the `role` metric label.
-enum class MetricsRole : uint8_t { SERVER, CLIENT };
+enum class MetricsRole : uint8_t {
+	SERVER,
+	CLIENT,
+	//! Number of roles, not a role
+	COUNT
+};
 
-constexpr idx_t METRICS_ROLE_COUNT = static_cast<idx_t>(MetricsRole::CLIENT) + 1;
+constexpr idx_t METRICS_ROLE_COUNT = static_cast<idx_t>(MetricsRole::COUNT);
 
 const char *MetricsRoleToString(MetricsRole role);
 //! Parses a `role` argument, case-insensitively. Throws InvalidInputException for anything but server or client.
 MetricsRole MetricsRoleFromString(const string &role);
 
 //! How a query ended. The values of the `status` metric label.
-enum class QueryStatus : uint8_t { OK, ERROR };
+enum class QueryStatus : uint8_t {
+	OK,
+	ERROR,
+	//! Number of statuses, not a status
+	COUNT
+};
 
-constexpr idx_t QUERY_STATUS_COUNT = static_cast<idx_t>(QueryStatus::ERROR) + 1;
+constexpr idx_t QUERY_STATUS_COUNT = static_cast<idx_t>(QueryStatus::COUNT);
 
 const char *QueryStatusToString(QueryStatus status);
 
